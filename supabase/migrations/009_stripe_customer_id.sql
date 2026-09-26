@@ -1,0 +1,3 @@
+-- Stripe customer id for billing portal lookups
+alter table public.profiles
+  add column if not exists stripe_customer_id text;

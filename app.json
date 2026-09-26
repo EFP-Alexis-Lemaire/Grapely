@@ -1,17 +1,32 @@
 {
   "expo": {
-    "name": "vinea",
-    "slug": "vinea",
+    "name": "grapely",
+    "slug": "grapely",
     "version": "1.0.0",
+    "scheme": "grapely",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "bundleIdentifier": "app.grapely.mobile",
+      "buildNumber": "11",
+      "supportsTablet": true,
+      "usesAppleSignIn": true,
+      "config": {
+        "usesNonExemptEncryption": false
+      },
+      "infoPlist": {
+        "CFBundleAllowMixedLocalizations": true,
+        "NSCameraUsageDescription": "Grapely utilise l'appareil photo pour analyser les etiquettes de bouteilles et enrichir votre cave.",
+        "NSPhotoLibraryUsageDescription": "Grapely accede a vos photos pour analyser les etiquettes de bouteilles et personnaliser votre cave."
+      }
     },
     "android": {
+      "package": "app.grapely.mobile",
+      "versionCode": 3,
+      "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#FBF7F4",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -19,7 +34,38 @@
       "predictiveBackGestureEnabled": false
     },
     "web": {
+      "bundler": "metro",
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      "expo-router",
+      "expo-apple-authentication",
+      "expo-status-bar",
+      "expo-font",
+      "expo-splash-screen",
+      "expo-web-browser",
+      "expo-image",
+      [
+        "expo-notifications",
+        {
+          "mode": "production"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Grapely accede a vos photos pour analyser les etiquettes de bouteilles et enrichir votre cave.",
+          "cameraPermission": "Grapely utilise l'appareil photo pour analyser les etiquettes de bouteilles et enrichir votre cave.",
+          "microphonePermission": false
+        }
+      ]
+    ],
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "8f40573b-2d55-4177-8687-a969b0f6bd4d"
+      }
+    },
+    "owner": "vieuxlamass-team"
   }
 }

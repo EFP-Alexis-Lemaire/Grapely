@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  ActivityIndicator, Alert, Image, Linking, Pressable,
+  ActivityIndicator, Alert, Image, Linking, Modal, Pressable,
   Platform, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
-import * as WebBrowser from 'expo-web-browser';
-import * as ExpoLinking from 'expo-linking';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import Svg, { Path } from 'react-native-svg';
 import { supabase } from '@/lib/supabase';
 import { getChatJson } from '@/lib/aiService';
@@ -14,18 +12,23 @@ import { LESSONS } from '@/data/lessons';
 import Avatar from '@/components/Avatar';
 import Mascot from '@/components/Mascot';
 import {
-  BellIcon, ChatIcon, DocIcon, FlameIcon, GlassIcon, LockIcon, LogoutIcon, RefreshIcon,
+  BellIcon, BottleIcon, ChatIcon, CrownIcon, DocIcon, FlameIcon, FriendsIcon, GlassIcon,
+  HeartIcon, LockIcon, LogoutIcon, RefreshIcon, SettingsIcon, TrashIcon, TrophyIcon,
+  ChartIcon,
 } from '@/components/UiIcons';
-import HamburgerMenu, { type MenuView } from '@/components/social/HamburgerMenu';
 import FriendsView from '@/components/social/FriendsView';
-import Composer from '@/components/social/Composer';
-import FeedPostCard from '@/components/social/FeedPostCard';
 import StatsView from '@/components/social/StatsView';
 import FavoritesView from '@/components/social/FavoritesView';
-import { fetchFeed, type FeedPost } from '@/lib/feedService';
-import { fetchFriends, fetchIncomingRequests, type Friend } from '@/lib/friendsService';
+import WineAutocomplete from '@/components/WineAutocomplete';
+import { fetchIncomingRequests } from '@/lib/friendsService';
 import { EVENT_LESSONS, formatEventDate, getActiveEvents } from '@/data/events';
+import { unregisterPushToken } from '@/lib/notifications';
+import {
+  averageStars, deleteTastingSession, fetchTastingHistory, sessionHaystack, tastingTitle,
+  type TastingSessionRecord,
+} from '@/lib/tastingHistoryService';
 import { Fonts } from '@/constants/fonts';
+import { TAB_BAR_BOTTOM_RESERVE } from '@/constants/tabBarStyle';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 interface CaveEntry {
@@ -42,17 +45,12 @@ interface CaveEntry {
   wine_color: 'rouge' | 'blanc' | 'rosé' | 'bulles' | 'autre' | null;
   wine_region: string | null;
   quantity: number;
+  vintage: string | null;
   drink_before: string | null;
   comment: string | null;
 }
 
-interface TastingHistoryEntry {
-  id: string;
-  course_id: string;
-  status: string;
-  created_at: string;
-  bottles: { wine_name: string | null; stars: number | null; comment: string | null }[];
-}
+type TastingHistoryEntry = TastingSessionRecord;
 
 const LEVEL_LABELS: Record<string, string> = {
   debutant: 'Débutant', amateur: 'Amateur', passionne: 'Passionné', expert: 'Expert',
@@ -72,17 +70,18 @@ const COLOR_BG: Record<string, string> = {
 const EMPTY_FORM = {
   wine_name: '', stars: 0, eye_notes: '', nose_notes: '', mouth_notes: '', overall_notes: '',
   wine_color: '' as '' | 'rouge' | 'blanc' | 'rosé' | 'bulles' | 'autre',
-  wine_region: '', quantity: 1, drink_before: '', comment: '', photoUri: '', photoB64: '',
+  wine_region: '', quantity: 1, vintage: '', drink_before: '', comment: '', photoUri: '', photoB64: '',
 };
 
 interface WineAutoFill {
   wine_name: string | null;
   wine_region: string | null;
   wine_color: '' | 'rouge' | 'blanc' | 'rosé' | 'bulles' | 'autre';
+  vintage: string | null;
   drink_before: string | null;
 }
 
-async function identifyWineForCave(opts: { photoB64?: string; wineName?: string }): Promise<WineAutoFill> {
+async function identifyWineForCave(opts: { photoB64?: string; wineName?: string; tier?: 'mini' | 'full' }): Promise<WineAutoFill> {
   const info = opts.photoB64
     ? 'Voici la photo d\'une bouteille de vin.'
     : `Nom saisi par l'utilisateur : "${opts.wineName}".`;
@@ -90,10 +89,12 @@ async function identifyWineForCave(opts: { photoB64?: string; wineName?: string 
   const prompt = `Tu es un sommelier expert. ${info}
 Identifie ce vin et complète sa fiche.
 Réponds UNIQUEMENT en JSON avec cette structure :
-{"wine_name":"Nom complet (domaine + appellation), sans millésime inventé. null si impossible","wine_region":"Région / appellation d'origine","wine_color":"une de ces valeurs : rouge | blanc | rosé | bulles | autre","drink_before":"année à partir de laquelle le vin n'est plus bon (consommation optimale), au format AAAA. null si inconnu"}
+{"wine_name":"Nom complet (domaine + appellation), sans millésime inventé. null si impossible","wine_region":"Région / appellation d'origine","wine_color":"une de ces valeurs : rouge | blanc | rosé | bulles | autre","vintage":"année de la bouteille (millésime réellement lisible sur l'étiquette), au format AAAA. null si aucune année n'est visible","drink_before":"année à partir de laquelle le vin n'est plus bon (consommation optimale), au format AAAA. null si inconnu"}
 Règles :
 - Donne le nom le plus probable même si l'étiquette est partiellement lisible.
 - wine_color et wine_region sont déduits de l'étiquette ou du nom.
+- vintage = l'année IMPRIMÉE sur la bouteille (ex. 2022). Ne l'invente pas : si l'étiquette ne montre pas d'année, mets null.
+- drink_before = l'année limite jusqu'à laquelle il faut boire le vin (ex. 2030). C'est DIFFÉRENT de vintage. Ne mets jamais la même valeur dans les deux.
 - drink_before : un vin récent se boit plutôt jeune. null si tu ne peux pas l'estimer.`;
 
   const userContent: any = opts.photoB64
@@ -104,6 +105,7 @@ Règles :
     : prompt;
 
   const parsed = await getChatJson<any>({
+    tier: opts.tier ?? 'mini',
     messages: [{ role: 'user', content: userContent }],
     max_tokens: 300,
     temperature: 0.2,
@@ -121,12 +123,29 @@ Règles :
   const db = parsed.drink_before ? String(parsed.drink_before).replace(/\D/g, '').slice(0, 4) : '';
   const drink_before = db.length === 4 ? db : null;
 
+  const vg = parsed.vintage ? String(parsed.vintage).replace(/\D/g, '').slice(0, 4) : '';
+  const vintage = vg.length === 4 ? vg : null;
+
   return {
     wine_name: typeof parsed.wine_name === 'string' && parsed.wine_name.trim() ? parsed.wine_name.trim() : null,
     wine_region: typeof parsed.wine_region === 'string' && parsed.wine_region.trim() ? parsed.wine_region.trim() : null,
     wine_color,
+    vintage,
     drink_before,
   };
+}
+
+// ── Vues du profil ────────────────────────────────────────────────────────────
+type ProfileView =
+  | 'menu' | 'amis' | 'cave' | 'degustations' | 'badges'
+  | 'stats' | 'favoris' | 'parametres';
+
+const PROFILE_VIEWS: ProfileView[] = [
+  'menu', 'amis', 'cave', 'degustations', 'badges', 'stats', 'favoris', 'parametres',
+];
+
+function isProfileView(v: string | undefined): v is ProfileView {
+  return !!v && (PROFILE_VIEWS as string[]).includes(v);
 }
 
 // ── Composant principal ───────────────────────────────────────────────────────
@@ -139,8 +158,12 @@ export default function ProfileScreen() {
   const [cave, setCave] = useState<CaveEntry[]>([]);
   const [loadingCave, setLoadingCave] = useState(true);
   const [tastingHistory, setTastingHistory] = useState<TastingHistoryEntry[]>([]);
+  const [tastingSearch, setTastingSearch] = useState('');
+  const [tastingFilter, setTastingFilter] = useState<'all' | 'rated' | 'month' | 'lessons'>('all');
+  const [tastingSort, setTastingSort] = useState<'recent' | 'stars'>('recent');
   const [loadingTastings, setLoadingTastings] = useState(true);
-  const [activeView, setActiveView] = useState<MenuView>('feed');
+  const [activeView, setActiveView] = useState<ProfileView>('menu');
+  const params = useLocalSearchParams<{ view?: string }>();
   const [showModal, setShowModal] = useState(false);
   const [editingEntry, setEditingEntry] = useState<CaveEntry | null>(null);
   const [sortBy, setSortBy] = useState<'date' | 'stars' | 'region'>('date');
@@ -150,49 +173,34 @@ export default function ProfileScreen() {
   const [formLoading, setFormLoading] = useState(false);
   const [manageLoading, setManageLoading] = useState(false);
   const [aiLoading, setAILoading] = useState(false);
-  const [menuVisible, setMenuVisible] = useState(false);
-
-  // ── Social : feed + amis ──────────────────────────────────────────────────
-  const [posts, setPosts] = useState<FeedPost[]>([]);
-  const [feedLoading, setFeedLoading] = useState(true);
-  const [friends, setFriends] = useState<Friend[]>([]);
-  const [incomingCount, setIncomingCount] = useState(0);
-  const highlightPostId = useUserStore((s) => s.highlightPostId);
-  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const [pendingRequests, setPendingRequests] = useState(0);
 
   useFocusEffect(useCallback(() => {
-    // Toujours retomber sur le feed en ouvrant l'onglet (pas le dernier onglet)
-    setActiveView('feed');
-    loadCave(); loadTastingHistory(); loadFeed(); loadSocial();
+    loadCave(); loadTastingHistory(); loadPendingCount();
+    // Rafraîchit le flag admin (pour voir le menu sans reconnexion)
+    if (profile?.id) {
+      (async () => {
+        try {
+          const { data } = await supabase.from('profiles').select('is_admin').eq('id', profile.id).maybeSingle();
+          if (data && (data.is_admin ?? false) !== (profile?.isAdmin ?? false)) {
+            updateProfile({ isAdmin: data.is_admin ?? false });
+          }
+        } catch (_) {}
+      })();
+    }
   }, [profile?.id]));
 
-  // Deep link notification : mettre en avant le post visé (1 fois)
+  // Navigation directe vers une vue (depuis l'accueil) : ?view=cave
   useEffect(() => {
-    if (highlightPostId && posts.some((p) => p.id === highlightPostId)) {
-      setHighlightedId(highlightPostId);
-      useUserStore.getState().setHighlightPostId(null);
-      const t = setTimeout(() => setHighlightedId(null), 8000);
-      return () => clearTimeout(t);
-    }
-  }, [highlightPostId, posts]);
+    if (isProfileView(params.view)) setActiveView(params.view);
+  }, [params.view]);
 
-  async function loadFeed() {
-    try {
-      setPosts(await fetchFeed());
-    } catch (err) { console.error('loadFeed:', err); }
-    finally { setFeedLoading(false); }
-  }
-
-  async function loadSocial() {
+  async function loadPendingCount() {
     if (!profile?.id) return;
     try {
-      const [f, inc] = await Promise.all([
-        fetchFriends(profile.id),
-        fetchIncomingRequests(profile.id),
-      ]);
-      setFriends(f);
-      setIncomingCount(inc.length);
-    } catch (err) { console.error('loadSocial:', err); }
+      const inc = await fetchIncomingRequests(profile.id);
+      setPendingRequests(inc.length);
+    } catch (err) { console.error('loadPendingCount:', err); }
   }
 
   // ── Cave ──────────────────────────────────────────────────────────────────
@@ -200,19 +208,34 @@ export default function ProfileScreen() {
     if (!profile?.id) return;
     setLoadingCave(true);
     try {
-      const { data } = await supabase
-        .from('tasting_bottles')
-        .select(`id, wine_name, photo_url, stars, ai_feedback, eye_notes, nose_notes, mouth_notes, wine_color, wine_region, quantity, drink_before, comment, created_at, tasting_sessions!inner(course_id, user_id)`)
+      const applyFilters = (q: any) => q
         .eq('tasting_sessions.user_id', profile.id)
         .eq('tasting_sessions.course_id', 'manual')
         .not('wine_name', 'is', null)
         .order('created_at', { ascending: false });
+
+      let result = await applyFilters(
+        supabase.from('tasting_bottles').select(
+          `id, wine_name, photo_url, stars, ai_feedback, eye_notes, nose_notes, mouth_notes, wine_color, wine_region, quantity, vintage, drink_before, comment, created_at, tasting_sessions!inner(course_id, user_id)`,
+        ),
+      );
+      if (result.error) {
+        // Migration 028 pas encore appliquée : on continue sans la colonne vintage.
+        console.warn('[cave] colonne vintage absente (appliquer 028_cave_vintage.sql)', result.error.message);
+        result = await applyFilters(
+          supabase.from('tasting_bottles').select(
+            `id, wine_name, photo_url, stars, ai_feedback, eye_notes, nose_notes, mouth_notes, wine_color, wine_region, quantity, drink_before, comment, created_at, tasting_sessions!inner(course_id, user_id)`,
+          ),
+        );
+      }
+      const data = result.data;
       setCave((data ?? []).map((row: any) => ({
         id: row.id, wine_name: row.wine_name, photo_url: row.photo_url, stars: row.stars,
         ai_feedback: row.ai_feedback, course_id: row.tasting_sessions?.course_id ?? 'manual',
         created_at: row.created_at, eye_notes: row.eye_notes, nose_notes: row.nose_notes,
         mouth_notes: row.mouth_notes, wine_color: row.wine_color, wine_region: row.wine_region,
-        quantity: row.quantity ?? 1, drink_before: row.drink_before, comment: row.comment,
+        quantity: row.quantity ?? 1, vintage: row.vintage ?? null,
+        drink_before: row.drink_before, comment: row.comment,
       })));
     } catch (err) { console.error('loadCave:', err); }
     finally { setLoadingCave(false); }
@@ -222,40 +245,33 @@ export default function ProfileScreen() {
     if (!profile?.id) return;
     setLoadingTastings(true);
     try {
-      const { data: sessions, error } = await supabase
-        .from('tasting_sessions')
-        .select('id, course_id, status, created_at')
-        .eq('user_id', profile.id)
-        .order('created_at', { ascending: false });
-      if (error) throw error;
-
-      const guided = (sessions ?? []).filter((s: any) => (s.course_id ?? '') !== 'manual');
-      const ids = guided.map((s: any) => s.id);
-      let bottlesBySession: Record<string, { wine_name: string | null; stars: number | null; comment: string | null }[]> = {};
-      if (ids.length > 0) {
-        const { data: bottles } = await supabase
-          .from('tasting_bottles')
-          .select('session_id, wine_name, stars, comment')
-          .in('session_id', ids);
-        bottlesBySession = (bottles ?? []).reduce((acc: any, b: any) => {
-          (acc[b.session_id] ??= []).push({ wine_name: b.wine_name, stars: b.stars, comment: b.comment ?? null });
-          return acc;
-        }, {});
-      }
-
-      setTastingHistory(guided
-        .map((row: any) => ({
-          id: row.id,
-          course_id: row.course_id,
-          status: row.status,
-          created_at: row.created_at,
-          bottles: bottlesBySession[row.id] ?? [],
-        }))
-        .filter((r: any) => r.status === 'completed' || r.bottles.length > 0));
+      setTastingHistory(await fetchTastingHistory(profile.id));
     } catch (err: any) {
       console.error('loadTastingHistory:', err);
     }
     finally { setLoadingTastings(false); }
+  }
+
+  function confirmDeleteTasting(entry: TastingSessionRecord) {
+    Alert.alert(
+      'Supprimer cette dégustation ?',
+      'Le commentaire, les notes et la conversation avec Goutte seront définitivement effacés. Le post partagé dans le feed sera aussi retiré.',
+      [
+        { text: 'Annuler', style: 'cancel' },
+        {
+          text: 'Supprimer',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteTastingSession(entry.id);
+              setTastingHistory((history) => history.filter((e) => e.id !== entry.id));
+            } catch (err: any) {
+              Alert.alert('Erreur', err?.message ?? 'Impossible de supprimer cette dégustation.');
+            }
+          },
+        },
+      ]
+    );
   }
 
   function openAdd() {
@@ -272,6 +288,7 @@ export default function ProfileScreen() {
       wine_color: (entry.wine_color ?? '') as any,
       wine_region: entry.wine_region ?? '',
       quantity: entry.quantity ?? 1,
+      vintage: entry.vintage ?? '',
       drink_before: entry.drink_before?.slice(0, 4) ?? '',
       comment: entry.comment ?? '',
       photoUri: entry.photo_url ?? '', photoB64: '',
@@ -302,15 +319,23 @@ export default function ProfileScreen() {
         wine_name: form.wine_name.trim(), photo_url: photoUrl,
         stars: form.stars || null, wine_color: form.wine_color || null,
         wine_region: form.wine_region.trim() || null, quantity: form.quantity,
+        vintage: form.vintage.trim() || null,
         drink_before: form.drink_before ? `${form.drink_before}-01-01` : null,
         comment: form.comment.trim() || null,
         eye_notes: form.eye_notes.trim() || null,
         nose_notes: form.nose_notes.trim() || null,
         mouth_notes: form.mouth_notes.trim() || null,
       };
+      // Fallback si la migration 028 n'a pas encore été appliquée.
+      const payloadLegacy: Record<string, any> = { ...payload };
+      delete payloadLegacy.vintage;
 
       if (editingEntry) {
-        const { error } = await supabase.from('tasting_bottles').update(payload).eq('id', editingEntry.id);
+        let { error } = await supabase.from('tasting_bottles').update(payload).eq('id', editingEntry.id);
+        if (error && /vintage/i.test(error.message)) {
+          console.warn('[cave] migration 028 manquante, sauvegarde sans vintage');
+          ({ error } = await supabase.from('tasting_bottles').update(payloadLegacy).eq('id', editingEntry.id));
+        }
         if (error) throw error;
       } else {
         const { data: sess, error: se } = await supabase
@@ -318,10 +343,17 @@ export default function ProfileScreen() {
           .insert({ user_id: profile.id, course_id: 'manual', bottle_count: 1, status: 'completed' })
           .select('id').single();
         if (se) throw se;
-        const { error: be } = await supabase.from('tasting_bottles').insert({
+        let { error: be } = await supabase.from('tasting_bottles').insert({
           ...payload, session_id: sess.id, user_id: profile.id,
           position: 1, overall_notes: form.overall_notes.trim() || null,
         });
+        if (be && /vintage/i.test(be.message)) {
+          console.warn('[cave] migration 028 manquante, sauvegarde sans vintage');
+          ({ error: be } = await supabase.from('tasting_bottles').insert({
+            ...payloadLegacy, session_id: sess.id, user_id: profile.id,
+            position: 1, overall_notes: form.overall_notes.trim() || null,
+          }));
+        }
         if (be) throw be;
       }
 
@@ -347,16 +379,27 @@ export default function ProfileScreen() {
     }
     setAILoading(true);
     try {
-      const result = await identifyWineForCave({
-        photoB64: form.photoB64 || undefined,
-        wineName: form.wine_name.trim(),
-      });
+      let result: WineAutoFill | null = null;
+      try {
+        result = await identifyWineForCave({
+          photoB64: form.photoB64 || undefined,
+          wineName: form.wine_name.trim(),
+          tier: 'mini',
+        });
+      } catch (e) {
+        result = await identifyWineForCave({
+          photoB64: form.photoB64 || undefined,
+          wineName: form.wine_name.trim(),
+          tier: 'full',
+        });
+      }
       setForm(f => ({
         ...f,
-        wine_name: result.wine_name ?? f.wine_name,
-        wine_region: result.wine_region ?? f.wine_region,
-        wine_color: result.wine_color || f.wine_color,
-        drink_before: result.drink_before ?? f.drink_before,
+        wine_name: result!.wine_name ?? f.wine_name,
+        wine_region: result!.wine_region ?? f.wine_region,
+        wine_color: result!.wine_color || f.wine_color,
+        vintage: result!.vintage ?? f.vintage,
+        drink_before: result!.drink_before ?? f.drink_before,
       }));
     } catch (err: any) {
       Alert.alert('Impossible d\'identifier le vin', err?.message ?? 'Réessaie dans un instant.');
@@ -365,14 +408,24 @@ export default function ProfileScreen() {
     }
   }
 
-  async function handleDeleteWine(entry: CaveEntry) {
-    Alert.alert('Supprimer', `Supprimer "${entry.wine_name}" de la cave ?`, [
-      { text: 'Annuler', style: 'cancel' },
-      { text: 'Supprimer', style: 'destructive', onPress: async () => {
-        await supabase.from('tasting_bottles').delete().eq('id', entry.id);
-        await loadCave();
-      }},
-    ]);
+  async function handleRemoveBottle(entry: CaveEntry, removeAll: boolean) {
+    const qty = entry.quantity ?? 1;
+    try {
+      if (removeAll || qty <= 1) {
+        const { error } = await supabase.from('tasting_bottles').delete().eq('id', entry.id);
+        if (error) throw error;
+      } else {
+        // On ne retire qu'une bouteille du stock, la fiche reste dans la cave.
+        const { error } = await supabase
+          .from('tasting_bottles')
+          .update({ quantity: qty - 1 })
+          .eq('id', entry.id);
+        if (error) throw error;
+      }
+      await loadCave();
+    } catch (err: any) {
+      Alert.alert('Erreur', err?.message ?? 'Impossible de supprimer la bouteille.');
+    }
   }
 
   // ── Abonnement ────────────────────────────────────────────────────────────
@@ -381,37 +434,20 @@ export default function ProfileScreen() {
     if (Platform.OS === 'ios') {
       Alert.alert(
         'Abonnement App Store',
-        'La gestion des abonnements iOS passera par l\'App Store des que les achats integres seront configures.',
+        'La gestion de ton abonnement se fait dans les Réglages Apple : Réglages > ton nom > Abonnements.',
       );
       return;
     }
 
+    // Android : abonnements gérés dans le Google Play Store
     setManageLoading(true);
     try {
-      const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL!;
-      const SUPABASE_ANON = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY!;
-      const returnUrl = ExpoLinking.createURL('profile');
-
-      const resp = await fetch(`${SUPABASE_URL}/functions/v1/customer-portal`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${SUPABASE_ANON}` },
-        body: JSON.stringify({
-          userId: profile.id,
-          email: profile.email,
-          returnUrl,
-        }),
-      });
-      const data = await resp.json();
-      if (!data.url) {
-        throw new Error(data.error ?? 'URL du portail Stripe manquante');
-      }
-
-      await WebBrowser.openAuthSessionAsync(data.url, returnUrl);
+      await Linking.openURL('https://play.google.com/store/account/subscriptions');
     } catch (err: any) {
-      const support = process.env.EXPO_PUBLIC_SUPPORT_EMAIL ?? 'support@grapely.app';
+      const support = process.env.EXPO_PUBLIC_SUPPORT_EMAIL ?? 'support@rovinna.be';
       Alert.alert(
-        'Impossible d\'ouvrir le portail',
-        err?.message ?? 'La gestion d\'abonnement Stripe n\'a pas pu s\'ouvrir.',
+        'Impossible d\'ouvrir le Play Store',
+        err?.message ?? 'Ouvre le Play Store > Paiements et abonnements > Abonnements.',
         [
           {
             text: 'Contacter le support',
@@ -458,17 +494,106 @@ export default function ProfileScreen() {
     Alert.alert('Déconnexion', 'Tu es sûr ?', [
       { text: 'Annuler', style: 'cancel' },
       { text: 'Se déconnecter', style: 'destructive', onPress: async () => {
+        // Retirer le token push de CET appareil (sinon le prochain
+        // compte connecté ici recevra les notifs de l'ancien)
+        await unregisterPushToken();
         await supabase.auth.signOut(); logout();
       }},
     ]);
   }
 
-  // ── Rendu ─────────────────────────────────────────────────────────────────
+  // ── Suppression de compte (exigée par Apple, irréversible) ────────────────
+  const [deletingAccount, setDeletingAccount] = useState(false);
+
+  async function handleDeleteAccount() {
+    Alert.alert(
+      'Supprimer mon compte ?',
+      'Ton profil, ta cave, tes dégustations, tes posts et tes badges seront définitivement effacés. Irréversible.',
+      [
+        { text: 'Annuler', style: 'cancel' },
+        {
+          text: 'Supprimer',
+          style: 'destructive',
+          onPress: () => {
+            Alert.alert(
+              'Dernière confirmation',
+              'Vraiment ? Il n\u2019y aura aucun retour en arrière possible.',
+              [
+                { text: 'Annuler', style: 'cancel' },
+                {
+                  text: 'Oui, tout supprimer',
+                  style: 'destructive',
+                  onPress: async () => {
+                    setDeletingAccount(true);
+                    try {
+                      const { data, error } = await supabase.functions.invoke('delete-account', {});
+                      if (error) {
+                        // Supabase masque le vrai message dans error.message :
+                        // on tente de récupérer le corps de la réponse.
+                        let msg = error.message;
+                        try {
+                          const ctx = (error as any)?.context;
+                          if (ctx && typeof ctx.json === 'function') {
+                            const body = await ctx.json();
+                            if (body?.error) msg = body.error;
+                          } else if (data?.error) {
+                            msg = data.error;
+                          }
+                        } catch (_) {}
+                        throw new Error(msg);
+                      }
+                      await unregisterPushToken().catch(() => {});
+                      await supabase.auth.signOut().catch(() => {});
+                      logout();
+                      router.replace('/(auth)' as any);
+                    } catch (err: any) {
+                      Alert.alert('Erreur', err?.message ?? 'Suppression impossible pour le moment.');
+                    } finally {
+                      setDeletingAccount(false);
+                    }
+                  },
+                },
+              ]
+            );
+          },
+        },
+      ]
+    );
+  }
   const xp = profile?.xp ?? 0;
   const streak = profile?.streak ?? 0;
   const drops = profile?.drops ?? 0;
   const completedCount = profile?.lessonsCompleted?.length ?? 0;
   const isPremium = profile?.isPremium ?? false;
+
+  // ── Dégustations : recherche, filtres, tri et statistiques ─────────────────
+  const tastingQuery = tastingSearch.trim().toLowerCase();
+  const monthStart = new Date();
+  monthStart.setDate(1);
+  monthStart.setHours(0, 0, 0, 0);
+
+  const filteredTastings = tastingHistory
+    .filter((entry) => {
+      if (tastingFilter === 'rated' && !entry.bottles.some((b) => (b.stars ?? 0) > 0)) return false;
+      if (tastingFilter === 'lessons' && (!entry.course_id || entry.course_id === 'libre')) return false;
+      if (tastingFilter === 'month' && new Date(entry.created_at).getTime() < monthStart.getTime()) return false;
+      if (!tastingQuery) return true;
+      const lessonTitle = LESSONS.find((l) => l.id === entry.course_id)?.title ?? '';
+      const haystack = `${sessionHaystack(entry)} ${COURSE_LABELS[entry.course_id] ?? ''} ${lessonTitle}`;
+      return haystack.toLowerCase().includes(tastingQuery);
+    })
+    .sort((a, b) => {
+      if (tastingSort === 'stars') return averageStars(b) - averageStars(a);
+      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+    });
+
+  const ratedTastingBottles = tastingHistory.reduce<{ stars: number | null }[]>(
+    (all, e) => all.concat(e.bottles),
+    []
+  ).filter((b) => (b.stars ?? 0) > 0);
+  const averageTastingStars = ratedTastingBottles.length > 0
+    ? ratedTastingBottles.reduce((sum, b) => sum + (b.stars ?? 0), 0) / ratedTastingBottles.length
+    : 0;
 
   return (
     <View style={S.container}>
@@ -484,10 +609,12 @@ export default function ProfileScreen() {
                 <Text style={S.premiumBadgeText}>Premium</Text>
               </View>
             )}
+            {profile?.isAdmin && (
+              <View style={[S.premiumBadge, { backgroundColor: '#6A1B9A' }]}>
+                <Text style={S.premiumBadgeText}>Admin</Text>
+              </View>
+            )}
           </View>
-          <Pressable style={S.burger} onPress={() => setMenuVisible(true)} hitSlop={8}>
-            <Text style={S.burgerText}>☰</Text>
-          </Pressable>
         </View>
         <View style={S.statsRow}>
           {[
@@ -507,52 +634,47 @@ export default function ProfileScreen() {
         </View>
       </View>
 
-      <ScrollView style={S.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        style={S.scroll}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingTop: 16, paddingBottom: TAB_BAR_BOTTOM_RESERVE + 16 }}
+      >
 
-        {/* ══ FEED ════════════════════════════════════════════════════════════ */}
-        {activeView === 'feed' && profile?.id && (
+        {/* ══ MENU ──────────────────────────────────────────────────────────── */}
+        {activeView === 'menu' && (
           <View style={S.section}>
-            <Pressable style={S.searchEntry} onPress={() => router.push('/search' as any)}>
-              <Text style={S.searchEntryIcon}>⌕</Text>
-              <Text style={S.searchEntryText}>Chercher un vin, un domaine...</Text>
-            </Pressable>
-            <Composer
-              friends={friends}
-              myUsername={profile.username ?? ''}
-              onPublished={loadFeed}
+            <ProfileMenu
+              pendingRequests={pendingRequests}
+              isPremium={isPremium}
+              isAdmin={profile?.isAdmin === true}
+              onSelect={setActiveView}
+              onPremium={() => router.push('/premium' as any)}
+              onAdmin={() => router.push('/admin' as any)}
+              onLogout={handleLogout}
             />
-            {feedLoading ? (
-              <View style={S.emptyState}>
-                <ActivityIndicator color="#8B0030" />
-              </View>
-            ) : posts.length === 0 ? (
-              <View style={S.emptyState}>
-                <Mascot size={72} mood="happy" />
-                <Text style={S.emptyTitle}>Ton fil est vide</Text>
-                <Text style={S.emptyText}>
-                  Termine une leçon ou une dégustation pour partager ton premier achievement — ou ajoute des amis depuis le menu ! 🍷
-                </Text>
-              </View>
-            ) : (
-              posts.map((p) => (
-                <FeedPostCard
-                  key={p.id}
-                  post={p}
-                  myId={profile.id}
-                  onChanged={loadFeed}
-                  highlighted={highlightedId === p.id}
-                  startExpanded={highlightedId === p.id}
-                />
-              ))
-            )}
             <View style={{ height: 24 }} />
+          </View>
+        )}
+
+        {activeView !== 'menu' && (
+          <View style={S.subHeaderRow}>
+            <Pressable style={S.backToMenu} onPress={() => setActiveView('menu')}>
+              <Text style={S.backToMenuArrow}>‹</Text>
+              <Text style={S.backToMenuText}>Menu</Text>
+            </Pressable>
+            {activeView === 'degustations' && (
+              <Pressable style={S.startTastingBtn} onPress={() => router.push('/tasting/libre' as any)}>
+                <GlassIcon size={15} color="#fff" />
+                <Text style={S.startTastingBtnText}>Déguster</Text>
+              </Pressable>
+            )}
           </View>
         )}
 
         {/* ══ AMIS ════════════════════════════════════════════════════════════ */}
         {activeView === 'amis' && profile?.id && (
           <View style={S.section}>
-            <FriendsView myId={profile.id} onChanged={() => { loadSocial(); loadFeed(); }} />
+            <FriendsView myId={profile.id} onChanged={loadPendingCount} />
             <View style={{ height: 24 }} />
           </View>
         )}
@@ -589,10 +711,10 @@ export default function ProfileScreen() {
               {isPremium ? (
                 <View style={S.premiumCard}>
                   <View style={S.premiumCardHeader}>
-                    <Text style={S.premiumCardTitle}>Grapely Premium actif</Text>
+                    <Text style={S.premiumCardTitle}>Rovinna Premium actif</Text>
                     <View style={S.premiumActiveBadge}><Text style={S.premiumActiveBadgeText}>Actif</Text></View>
                   </View>
-                  <Text style={S.premiumCardSub}>Toutes les leçons · Sommelier IA · Dégustations illimitées</Text>
+                  <Text style={S.premiumCardSub}>Sommelier IA · Dégustations IA · Recherches illimitées</Text>
                   <View style={S.premiumActions}>
                     <Pressable
                       style={[S.premiumActionBtn, { flex: 2 }]}
@@ -613,7 +735,7 @@ export default function ProfileScreen() {
                 <Pressable style={S.upgradeBanner} onPress={() => router.push('/premium' as any)}>
                   <View>
                     <Text style={S.upgradeTitle}>Passer à Premium</Text>
-                    <Text style={S.upgradeSub}>Toutes les leçons · IA illimitée · 4,99€/mois</Text>
+                    <Text style={S.upgradeSub}>Sommelier IA · Dégustations IA · Sans engagement</Text>
                   </View>
                   <Text style={S.upgradeArrow}>→</Text>
                 </Pressable>
@@ -643,19 +765,46 @@ export default function ProfileScreen() {
               <Row
                 icon={<ChatIcon size={20} />}
                 label="Contacter le support"
-                sub={process.env.EXPO_PUBLIC_SUPPORT_EMAIL ?? 'support@grapely.app'}
+                sub={process.env.EXPO_PUBLIC_SUPPORT_EMAIL ?? 'support@rovinna.be'}
                 onPress={async () => {
-                  const email = process.env.EXPO_PUBLIC_SUPPORT_EMAIL ?? 'support@grapely.app';
-                  const subject = encodeURIComponent('Support Grapely');
+                  const email = process.env.EXPO_PUBLIC_SUPPORT_EMAIL ?? 'support@rovinna.be';
+                  const subject = encodeURIComponent('Support Rovinna');
                   const body = encodeURIComponent(
-                    `Bonjour,\n\nJe contacte le support Grapely concernant :\n\n[Décris ton problème ici]\n\n---\nUtilisateur : @${profile?.username ?? ''}\nVersion : 1.0.0`
+                    `Bonjour,\n\nJe contacte le support Rovinna concernant :\n\n[Décris ton problème ici]\n\n---\nUtilisateur : @${profile?.username ?? ''}\nVersion : 1.0.0`
                   );
-                  const { Linking } = await import('react-native');
-                  await Linking.openURL(`mailto:${email}?subject=${subject}&body=${body}`);
+                  try {
+                    await Linking.openURL(`mailto:${email}?subject=${subject}&body=${body}`);
+                  } catch (e) {
+                    Alert.alert("Erreur", "Impossible d'ouvrir l'application mail. Ecris-nous directement a " + email);
+                  }
                 }}
               />
-              <Row icon={<RefreshIcon size={20} color="#C62828" />} label="Réinitialiser la progression" sub="XP, leçons, cave, examens" onPress={handleResetProgress} danger />
               <Row icon={<LogoutIcon size={20} color="#C62828" />} label="Se déconnecter" onPress={handleLogout} danger />
+            </View>
+
+            {/* Zone dangereuse — réinitialisation + suppression, bien distinctes */}
+            <View style={S.dangerZone}>
+              <Text style={S.dangerZoneTitle}>Zone dangereuse</Text>
+              <Pressable style={S.resetProgressBtn} onPress={handleResetProgress}>
+                <RefreshIcon size={20} color="#E65100" />
+                <View style={{ flex: 1 }}>
+                  <Text style={S.resetProgressText}>Réinitialiser la progression</Text>
+                  <Text style={S.resetProgressSub}>XP, leçons, cave, examens</Text>
+                </View>
+              </Pressable>
+              <Pressable
+                style={[S.deleteAccountBtn, deletingAccount && S.deleteAccountBtnDisabled]}
+                onPress={() => { if (!deletingAccount) void handleDeleteAccount(); }}
+                disabled={deletingAccount}
+              >
+                <TrashIcon size={20} color="#fff" />
+                <View style={{ flex: 1 }}>
+                  <Text style={S.deleteAccountText}>
+                    {deletingAccount ? 'Suppression...' : 'Supprimer mon compte'}
+                  </Text>
+                  <Text style={S.deleteAccountSub}>Irréversible : tout est effacé</Text>
+                </View>
+              </Pressable>
             </View>
           </View>
         )}
@@ -709,8 +858,8 @@ export default function ProfileScreen() {
                 <Mascot size={72} mood="thinking" />
                 <Text style={S.emptyTitle}>Cave vide</Text>
                 <Text style={S.emptyText}>Ajoute les bouteilles que tu possèdes pour suivre ton stock.</Text>
-                <Pressable style={S.ctaBtn} onPress={() => router.push('/(tabs)' as any)}>
-                  <Text style={S.ctaBtnText}>Voir les leçons →</Text>
+                <Pressable style={S.ctaBtn} onPress={openAdd}>
+                  <Text style={S.ctaBtnText}>+ Ajouter un vin</Text>
                 </Pressable>
               </View>
             ) : (() => {
@@ -727,7 +876,21 @@ export default function ProfileScreen() {
               return list.length === 0
                 ? <View style={S.emptyState}><Text style={S.emptyText}>Aucun résultat</Text></View>
                 : list.map(entry => (
-                  <CaveCard key={entry.id} entry={entry} onEdit={() => openEdit(entry)} onDelete={() => handleDeleteWine(entry)} />
+                  <CaveCard
+                    key={entry.id}
+                    entry={entry}
+                    onEdit={() => openEdit(entry)}
+                    onRemove={(all) => handleRemoveBottle(entry, all)}
+                    onTaste={() => router.push(`/tasting/libre?wine=${encodeURIComponent(entry.wine_name ?? '')}` as any)}
+                    onDiscuss={() => router.push({
+                      pathname: '/(tabs)/chat',
+                      params: {
+                        wineName: entry.wine_name ?? '',
+                        wineColor: entry.wine_color ?? '',
+                        wineRegion: entry.wine_region ?? '',
+                      },
+                    } as any)}
+                  />
                 ));
             })()}
           </View>
@@ -865,19 +1028,84 @@ export default function ProfileScreen() {
           <View style={S.section}>
             <View style={S.caveHeader}>
               <View style={{ flex: 1 }}>
-                <Text style={S.caveTitle}>{tastingHistory.length} dégustation{tastingHistory.length !== 1 ? 's' : ''}</Text>
-                <Text style={S.caveSub}>Toutes tes dégustations guidées, liées ou non à une leçon</Text>
+                <Text style={S.caveTitle}>Dégustations</Text>
+                <Text style={S.caveSub}>
+                  Commentaires complets, notes et conversation avec Goutte.
+                </Text>
               </View>
             </View>
 
-            <Pressable style={S.freeTastingBtn} onPress={() => router.push('/tasting/libre' as any)}>
-              <GlassIcon size={24} />
-              <View style={{ flex: 1 }}>
-                <Text style={S.freeTastingTitle}>Lancer une dégustation libre</Text>
-                <Text style={S.freeTastingSub}>Aucune leçon requise · Goutte te guide pas à pas</Text>
+            {/* Statistiques */}
+            {tastingHistory.length > 0 && (
+              <View style={S.tastingStats}>
+                {[
+                  { val: String(tastingHistory.length), label: 'Dégustations' },
+                  { val: averageTastingStars > 0 ? averageTastingStars.toFixed(1) : '—', label: 'Note moy.' },
+                ].map((stat) => (
+                  <View key={stat.label} style={S.tastingStat}>
+                    <Text style={S.tastingStatVal}>{stat.val}</Text>
+                    <Text style={S.tastingStatLabel}>{stat.label}</Text>
+                  </View>
+                ))}
               </View>
-              <Text style={S.freeTastingArrow}>→</Text>
-            </Pressable>
+            )}
+
+            {/* Recherche */}
+            <View style={S.searchBar}>
+              <Text style={S.searchIcon}>⌕</Text>
+              <TextInput
+                style={S.searchInput}
+                placeholder="Vin, commentaire, arôme, leçon..."
+                placeholderTextColor="#C8B4BB"
+                value={tastingSearch}
+                onChangeText={setTastingSearch}
+              />
+              {tastingSearch.length > 0 && (
+                <Pressable onPress={() => setTastingSearch('')}>
+                  <Text style={S.searchClear}>✕</Text>
+                </Pressable>
+              )}
+            </View>
+
+            {/* Filtres */}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={S.filtersRow}>
+              {([
+                ['all', 'Tout'],
+                ['rated', 'Notées'],
+                ['month', 'Ce mois'],
+                ['lessons', 'Leçons'],
+              ] as const).map(([key, label]) => (
+                <Pressable
+                  key={key}
+                  style={[S.filterPill, tastingFilter === key && S.filterPillActive]}
+                  onPress={() => setTastingFilter(key)}
+                >
+                  <Text style={[S.filterPillText, tastingFilter === key && S.filterPillTextActive]}>
+                    {label}
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+
+            {/* Tri + compteur */}
+            <View style={S.tastingToolbar}>
+              <Text style={S.tastingResultCount}>
+                {filteredTastings.length} résultat{filteredTastings.length !== 1 ? 's' : ''}
+              </Text>
+              <View style={S.sortRow}>
+                {([['recent', 'Récentes'], ['stars', 'Mieux notées']] as const).map(([key, label]) => (
+                  <Pressable
+                    key={key}
+                    style={[S.sortPill, tastingSort === key && S.sortPillActive]}
+                    onPress={() => setTastingSort(key)}
+                  >
+                    <Text style={[S.sortPillText, tastingSort === key && S.sortPillTextActive]}>
+                      {label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
 
             {loadingTastings ? (
               <View style={S.emptyState}><ActivityIndicator color="#8B0030" /><Text style={S.emptyText}>Chargement...</Text></View>
@@ -888,8 +1116,29 @@ export default function ProfileScreen() {
                   Lance une dégustation libre, ou fais-la depuis une leçon. Ton historique apparaîtra ici.
                 </Text>
               </View>
+            ) : filteredTastings.length === 0 ? (
+              <View style={S.emptyState}>
+                <Mascot size={64} mood="thinking" />
+                <Text style={S.emptyTitle}>Aucun résultat</Text>
+                <Text style={S.emptyText}>
+                  Essaie un autre vin, un mot du commentaire ou retire les filtres.
+                </Text>
+                <Pressable
+                  style={S.ctaBtn}
+                  onPress={() => { setTastingSearch(''); setTastingFilter('all'); }}
+                >
+                  <Text style={S.ctaBtnText}>Tout afficher</Text>
+                </Pressable>
+              </View>
             ) : (
-              tastingHistory.map(entry => <TastingHistoryCard key={entry.id} entry={entry} />)
+              filteredTastings.map((entry) => (
+                <TastingHistoryCard
+                  key={entry.id}
+                  entry={entry}
+                  onOpen={() => router.push(`/tasting/detail/${entry.id}` as any)}
+                  onDelete={() => confirmDeleteTasting(entry)}
+                />
+              ))
             )}
           </View>
         )}
@@ -897,20 +1146,8 @@ export default function ProfileScreen() {
         <View style={{ height: 40 }} />
       </ScrollView>
 
-      {/* ══ MENU HAMBURGER ═══════════════════════════════════════════════════ */}
-      <HamburgerMenu
-        visible={menuVisible}
-        activeView={activeView}
-        isPremium={isPremium}
-        pendingRequests={incomingCount}
-        onSelect={(view) => { setActiveView(view); setMenuVisible(false); }}
-        onPremium={() => { setMenuVisible(false); router.push('/premium' as any); }}
-        onLogout={() => { setMenuVisible(false); void handleLogout(); }}
-        onClose={() => setMenuVisible(false)}
-      />
-
       {/* ══ MODAL AJOUT / MODIFICATION ══════════════════════════════════════ */}
-      {showModal && (
+      <Modal visible={showModal} transparent animationType="slide" onRequestClose={() => { setShowModal(false); setEditingEntry(null); setForm({ ...EMPTY_FORM }); }}>
         <View style={S.modalOverlay}>
           <ScrollView style={S.modalSheet} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             <View style={S.modalHandle} />
@@ -952,19 +1189,32 @@ export default function ProfileScreen() {
             )}
 
             {/* Nom */}
-            <View style={S.fieldLabelRow}>
-              <Text style={[S.fieldLabel, { marginTop: 0 }]}>Nom du vin *</Text>
-              <Pressable style={S.aiChip} onPress={handleAIFill} disabled={aiLoading}>
-                {aiLoading
-                  ? <ActivityIndicator size="small" color="#8B6E00" />
-                  : <><Text style={S.aiChipIcon}>✨</Text><Text style={S.aiChipText}>IA</Text></>}
-              </Pressable>
-            </View>
-            <TextInput style={S.fieldInput} placeholder="Ex : Chablis Drouhin-Vaudon 2022" placeholderTextColor="#C8B4BB" value={form.wine_name} onChangeText={v => setForm(f => ({ ...f, wine_name: v }))} />
+            <Text style={[S.fieldLabel, { marginTop: 8 }]}>Nom du vin *</Text>
+            <Pressable
+              style={[S.aiChip, aiLoading && { opacity: 0.7 }]}
+              onPress={handleAIFill}
+              disabled={aiLoading}
+            >
+              {aiLoading
+                ? <ActivityIndicator size="small" color="#fff" />
+                : (
+                  <>
+                    <Text style={S.aiChipIcon}>✨</Text>
+                    <Text style={S.aiChipText}>
+                      {isPremium ? 'Remplir avec l\'IA' : 'Remplir avec l\'IA · Premium'}
+                    </Text>
+                  </>
+                )}
+            </Pressable>
+            <WineAutocomplete
+              value={form.wine_name}
+              onChangeText={(v) => setForm((f) => ({ ...f, wine_name: v }))}
+              placeholder="Ex : Chablis Drouhin-Vaudon 2022"
+            />
             {isPremium && !aiLoading && (
               <Text style={S.aiHint}>
                 {form.photoB64
-                  ? 'L\'IA analyse la photo pour remplir nom, région et année de consommation.'
+                  ? 'L\'IA analyse la photo pour remplir nom, région, millésime et année de consommation.'
                   : 'Saisis un début de nom puis touche ✨ pour compléter avec l\'IA.'}
               </Text>
             )}
@@ -996,9 +1246,13 @@ export default function ProfileScreen() {
               </Pressable>
             </View>
 
+            {/* Millésime de la bouteille */}
+            <Text style={S.fieldLabel}>Millésime (date de la bouteille)</Text>
+            <TextInput style={S.fieldInput} placeholder="Ex : 2022" placeholderTextColor="#C8B4BB" keyboardType="numeric" maxLength={4} value={form.vintage} onChangeText={v => setForm(f => ({ ...f, vintage: v }))} />
+
             {/* À boire avant */}
             <Text style={S.fieldLabel}>À boire avant (année)</Text>
-            <TextInput style={S.fieldInput} placeholder="Ex : 2027" placeholderTextColor="#C8B4BB" keyboardType="numeric" value={form.drink_before} onChangeText={v => setForm(f => ({ ...f, drink_before: v }))} />
+            <TextInput style={S.fieldInput} placeholder="Ex : 2027" placeholderTextColor="#C8B4BB" keyboardType="numeric" maxLength={4} value={form.drink_before} onChangeText={v => setForm(f => ({ ...f, drink_before: v }))} />
 
             {/* Note */}
             <Text style={S.fieldLabel}>Ta note</Text>
@@ -1024,67 +1278,123 @@ export default function ProfileScreen() {
             </View>
           </ScrollView>
         </View>
-      )}
+      </Modal>
     </View>
   );
 }
 
 // ── CaveCard ──────────────────────────────────────────────────────────────────
-function CaveCard({ entry, onEdit, onDelete }: { entry: CaveEntry; onEdit: () => void; onDelete: () => void }) {
+function wineVintage(name: string | null | undefined): string | null {
+  const match = name?.match(/\b(19|20)\d{2}\b/);
+  return match ? match[0] : null;
+}
+
+function CaveCard({
+  entry, onEdit, onRemove, onTaste, onDiscuss,
+}: {
+  entry: CaveEntry;
+  onEdit: () => void;
+  onRemove: (all: boolean) => void;
+  onTaste: () => void;
+  onDiscuss: () => void;
+}) {
   const [expanded, setExpanded] = useState(false);
+  const [showActions, setShowActions] = useState(false);
   const date = new Date(entry.created_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
+  const vintage = entry.vintage ?? wineVintage(entry.wine_name);
+  const qty = entry.quantity ?? 1;
 
   return (
-    <Pressable style={S.caveCard} onPress={() => setExpanded(e => !e)}>
-      <View style={S.caveCardRow}>
-        {entry.photo_url
-          ? <Image source={{ uri: entry.photo_url }} style={S.cavePhoto} />
-          : <View style={S.cavePhotoFallback}><Text style={{ fontSize: 22 }}>🍾</Text></View>
-        }
-        <View style={{ flex: 1, gap: 3 }}>
-          <View style={S.caveNameRow}>
-            <Text style={S.caveWineName} numberOfLines={1}>{entry.wine_name ?? 'Vin'}</Text>
-            <Pressable style={S.editBtn} onPress={onEdit}><Text style={S.editBtnText}>Modifier</Text></Pressable>
-          </View>
-          <View style={S.cavePillsRow}>
-            {entry.wine_color && (
-              <View style={S.cavePill}>
-                <View style={[S.colorDotSmall, { backgroundColor: COLOR_BG[entry.wine_color] ?? '#ccc' }]} />
-                <Text style={S.cavePillText}>{entry.wine_color}</Text>
-              </View>
-            )}
-            {entry.wine_region && <View style={S.cavePill}><Text style={S.cavePillText}>{entry.wine_region}</Text></View>}
-          </View>
-          <View style={S.caveMetaRow}>
-            <Text style={S.caveMeta}>{date}</Text>
-            {(entry.quantity ?? 1) > 0 && <View style={S.qtyPill}><Text style={S.qtyPillText}>{entry.quantity ?? 1} btl</Text></View>}
-            {entry.drink_before && <Text style={S.caveMeta}>· avant {new Date(entry.drink_before).getFullYear()}</Text>}
-          </View>
-          {entry.stars && (
-            <Text style={S.caveStars}>{'★'.repeat(entry.stars)}{'☆'.repeat(5 - entry.stars)}</Text>
-          )}
-        </View>
-        <Text style={S.expandChevron}>{expanded ? '▲' : '▼'}</Text>
-      </View>
-
-      {expanded && (
-        <View style={S.caveExpanded}>
-          {entry.comment && <Text style={S.caveComment}>"{entry.comment}"</Text>}
-          {entry.eye_notes   && <CaveNote label="Œil"    note={entry.eye_notes} />}
-          {entry.nose_notes  && <CaveNote label="Nez"    note={entry.nose_notes} />}
-          {entry.mouth_notes && <CaveNote label="Bouche" note={entry.mouth_notes} />}
-          {entry.ai_feedback && (
-            <View style={S.aiFeedback}>
-              <Text style={S.aiFeedbackTitle}>Analyse Goutte</Text>
-              <Text style={S.aiFeedbackText}>{entry.ai_feedback}</Text>
+    <>
+      <Pressable style={S.caveCard} onPress={() => setShowActions(true)}>
+        <View style={S.caveCardRow}>
+          {entry.photo_url
+            ? <Image source={{ uri: entry.photo_url }} style={S.cavePhoto} />
+            : <View style={S.cavePhotoFallback}><Text style={{ fontSize: 22 }}>🍾</Text></View>
+          }
+          <View style={{ flex: 1, gap: 3 }}>
+            <View style={S.caveNameRow}>
+              <Text style={S.caveWineName} numberOfLines={1}>{entry.wine_name ?? 'Vin'}</Text>
+              <Pressable style={S.editBtn} onPress={onEdit}><Text style={S.editBtnText}>Modifier</Text></Pressable>
             </View>
-          )}
-          <Pressable style={S.deleteBtn} onPress={onDelete}>
-            <Text style={S.deleteBtnText}>Supprimer de la cave</Text>
+            <View style={S.cavePillsRow}>
+              {entry.wine_color && (
+                <View style={S.cavePill}>
+                  <View style={[S.colorDotSmall, { backgroundColor: COLOR_BG[entry.wine_color] ?? '#ccc' }]} />
+                  <Text style={S.cavePillText}>{entry.wine_color}</Text>
+                </View>
+              )}
+              {entry.wine_region && <View style={S.cavePill}><Text style={S.cavePillText}>{entry.wine_region}</Text></View>}
+            </View>
+            <View style={S.caveMetaRow}>
+              <Text style={S.caveMeta}>{date}</Text>
+              {(entry.quantity ?? 1) > 0 && <View style={S.qtyPill}><Text style={S.qtyPillText}>{entry.quantity ?? 1} btl</Text></View>}
+              {vintage && <Text style={S.caveMeta}>· Millésime {vintage}</Text>}
+              {entry.drink_before && <Text style={S.caveMeta}>· avant {new Date(entry.drink_before).getFullYear()}</Text>}
+            </View>
+            {entry.stars && (
+              <Text style={S.caveStars}>{'★'.repeat(entry.stars)}{'☆'.repeat(5 - entry.stars)}</Text>
+            )}
+          </View>
+          <Pressable hitSlop={12} onPress={(e) => { e.stopPropagation(); setExpanded(v => !v); }}>
+            <Text style={S.expandChevron}>{expanded ? '▲' : '▼'}</Text>
           </Pressable>
         </View>
+
+        {expanded && (
+          <View style={S.caveExpanded}>
+            {entry.comment && <Text style={S.caveComment}>"{entry.comment}"</Text>}
+            {entry.eye_notes   && <CaveNote label="Œil"    note={entry.eye_notes} />}
+            {entry.nose_notes  && <CaveNote label="Nez"    note={entry.nose_notes} />}
+            {entry.mouth_notes && <CaveNote label="Bouche" note={entry.mouth_notes} />}
+            {entry.ai_feedback && (
+              <View style={S.aiFeedback}>
+                <Text style={S.aiFeedbackTitle}>Analyse Goutte</Text>
+                <Text style={S.aiFeedbackText}>{entry.ai_feedback}</Text>
+              </View>
+            )}
+          </View>
+        )}
+      </Pressable>
+
+      {showActions && (
+        <Modal
+          visible
+          transparent
+          animationType="fade"
+          onRequestClose={() => setShowActions(false)}
+        >
+          <Pressable style={S.actionBackdrop} onPress={() => setShowActions(false)}>
+            <View style={S.actionSheet}>
+              <Pressable style={[S.actionBtn, S.actionPrimary]} onPress={() => { setShowActions(false); onTaste(); }}>
+                <Text style={[S.actionBtnText, S.actionPrimaryText]}>Déguster ce vin</Text>
+              </Pressable>
+              <Pressable style={S.actionBtn} onPress={() => { setShowActions(false); onDiscuss(); }}>
+                <Text style={S.actionBtnText}>Discuter avec le sommelier IA</Text>
+              </Pressable>
+              <Pressable style={S.actionBtn} onPress={() => { setShowActions(false); onEdit(); }}>
+                <Text style={S.actionBtnText}>Noter / modifier ce vin</Text>
+              </Pressable>
+              {qty > 1 && (
+                <Pressable style={S.actionBtn} onPress={() => { setShowActions(false); onRemove(false); }}>
+                  <Text style={[S.actionBtnText, S.actionDangerText]}>
+                    Supprimer 1 bouteille (reste {qty - 1})
+                  </Text>
+                </Pressable>
+              )}
+              <Pressable style={S.actionBtn} onPress={() => { setShowActions(false); onRemove(true); }}>
+                <Text style={[S.actionBtnText, S.actionDangerText]}>
+                  {qty > 1 ? `Supprimer les ${qty} bouteilles` : 'Supprimer de la cave'}
+                </Text>
+              </Pressable>
+              <Pressable style={[S.actionBtn, S.actionCancel]} onPress={() => setShowActions(false)}>
+                <Text style={S.actionCancelText}>Annuler</Text>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Modal>
       )}
-    </Pressable>
+    </>
   );
 }
 
@@ -1098,8 +1408,9 @@ function CaveNote({ label, note }: { label: string; note: string }) {
 }
 
 // ── TastingHistoryCard ────────────────────────────────────────────────────────
-function TastingHistoryCard({ entry }: { entry: TastingHistoryEntry }) {
-  const [expanded, setExpanded] = useState(false);
+function TastingHistoryCard({ entry, onOpen, onDelete }: {
+  entry: TastingHistoryEntry; onOpen: () => void; onDelete: () => void;
+}) {
   const isFree = entry.course_id === 'libre';
   const lesson = LESSONS.find(l => l.id === entry.course_id);
   const first = entry.bottles[0];
@@ -1111,37 +1422,49 @@ function TastingHistoryCard({ entry }: { entry: TastingHistoryEntry }) {
   })[entry.course_id] ?? entry.course_id;
   const color = isFree ? '#8B0030' : (lesson?.color ?? COURSE_COLORS[entry.course_id] ?? '#8B0030');
   const date = new Date(entry.created_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
-  const avgStars = entry.bottles.length > 0
-    ? Math.round(entry.bottles.reduce((s, b) => s + (b.stars ?? 0), 0) / entry.bottles.length)
-    : 0;
+  const avgStars = averageStars(entry);
+  const comment = first?.comment?.trim() ?? '';
+  const transcriptCount = entry.bottles.reduce(
+    (total, b) => total + (b.chat_transcript?.length ?? 0),
+    0
+  );
 
   return (
-    <Pressable style={S.tastingCard} onPress={() => setExpanded(e => !e)}>
+    <Pressable style={({ pressed }) => [S.tastingCard, pressed && { opacity: 0.85 }]} onPress={onOpen}>
       <View style={S.tastingCardTop}>
         <View style={[S.tastingDot, { backgroundColor: color }]} />
         <View style={{ flex: 1 }}>
           <Text style={[S.tastingTitle, { color }]} numberOfLines={1}>{title}</Text>
-          <Text style={S.tastingDate}>{date}</Text>
-          {entry.bottles.length > 0 && <Text style={S.tastingDate}>{entry.bottles.length} bouteille{entry.bottles.length > 1 ? 's' : ''}</Text>}
+          <Text style={S.tastingDate} numberOfLines={1}>{subtitle} · {date}</Text>
         </View>
-        {avgStars > 0 && <Text style={S.tastingBottleStars}>{'★'.repeat(avgStars)}{'☆'.repeat(5 - avgStars)}</Text>}
-        <Text style={S.expandChevron}>{expanded ? '▲' : '▼'}</Text>
+        {avgStars > 0 ? (
+          <Text style={S.tastingBottleStars}>{'★'.repeat(avgStars)}<Text style={S.tastingStarsEmpty}>{'☆'.repeat(5 - avgStars)}</Text></Text>
+        ) : (
+          <Text style={S.tastingNotRated}>non noté</Text>
+        )}
       </View>
-      {expanded && (
-        <View style={S.tastingBottles}>
-          <Text style={S.tastingDate}>{subtitle}</Text>
-          {entry.bottles.length > 0 &&
-            entry.bottles.map((b, i) => (
-              <View key={i} style={S.tastingBottleRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={S.tastingBottleName} numberOfLines={1}>{b.wine_name ?? 'Vin sans nom'}</Text>
-                  {!!b.comment && <Text style={S.tastingBottleComment} numberOfLines={2}>“{b.comment}”</Text>}
-                </View>
-                {b.stars ? <Text style={S.tastingBottleStars}>{'★'.repeat(b.stars)}{'☆'.repeat(5 - b.stars)}</Text> : <Text style={S.tastingBottleStars}>non noté</Text>}
-              </View>
-            ))}
-        </View>
+
+      {!!comment && (
+        <Text style={S.tastingCardComment} numberOfLines={5}>“{comment}”</Text>
       )}
+
+      <View style={S.tastingCardFooter}>
+        <Text style={S.tastingCardMeta}>
+          {entry.bottles.length} vin{entry.bottles.length !== 1 ? 's' : ''}
+          {transcriptCount > 0 ? ` · ${transcriptCount} messages avec Goutte` : ''}
+        </Text>
+        <View style={S.tastingCardActions}>
+          <Text style={S.tastingCardLink}>Voir la dégustation</Text>
+          <Pressable
+            style={S.tastingDeleteBtn}
+            onPress={onDelete}
+            hitSlop={10}
+            accessibilityLabel="Supprimer cette dégustation"
+          >
+            <TrashIcon size={16} color="#C62828" />
+          </Pressable>
+        </View>
+      </View>
     </Pressable>
   );
 }
@@ -1176,6 +1499,63 @@ function BadgeCard({ lessonId, locked = false, stars = 0, passed = false, lesson
       {!locked && (lessonOnly || (!lessonOnly && !passed)) && (
         <Text style={S.badgeHint}>{lessonOnly ? 'Passe l\'examen !' : '→ Examen'}</Text>
       )}
+    </View>
+  );
+}
+
+// ── Menu du profil (liste inline, remplace l'ancien tiroir) ────────────────────
+function ProfileMenu({ pendingRequests, isPremium, isAdmin, onSelect, onPremium, onAdmin, onLogout }: {
+  pendingRequests: number;
+  isPremium: boolean;
+  isAdmin?: boolean;
+  onSelect: (view: ProfileView) => void;
+  onPremium: () => void;
+  onAdmin: () => void;
+  onLogout: () => void;
+}) {
+  const entries: {
+    view?: ProfileView; icon: React.ReactNode; label: string; badge?: number;
+  }[] = [
+    { view: 'amis', icon: <FriendsIcon size={21} />, label: 'Mes amis', badge: pendingRequests },
+    { view: 'cave', icon: <BottleIcon size={21} />, label: 'Ma cave' },
+    { view: 'degustations', icon: <GlassIcon size={21} />, label: 'Dégustations' },
+    { view: 'badges', icon: <TrophyIcon size={21} />, label: 'Badges' },
+    { view: 'stats', icon: <ChartIcon size={21} />, label: 'Statistiques' },
+    { view: 'favoris', icon: <HeartIcon size={21} />, label: 'Favoris' },
+    { view: 'parametres', icon: <SettingsIcon size={21} />, label: 'Paramètres' },
+  ];
+
+  return (
+    <View style={{ gap: 2 }}>
+      {entries.map((e) => (
+        <Pressable key={e.label} style={S.menuEntry} onPress={() => e.view && onSelect(e.view)}>
+          {e.icon}
+          <Text style={S.menuLabel}>{e.label}</Text>
+          {(e.badge ?? 0) > 0 && (
+            <View style={S.menuBadge}>
+              <Text style={S.menuBadgeText}>{e.badge}</Text>
+            </View>
+          )}
+          <Text style={S.menuChevron}>›</Text>
+        </Pressable>
+      ))}
+      {isAdmin && (
+        <Pressable style={[S.menuEntry, { backgroundColor: '#F3E5F5', borderColor: '#CE93D8' }]} onPress={onAdmin}>
+          <Text style={{ fontSize: 20 }}>🛡️</Text>
+          <Text style={[S.menuLabel, { color: '#6A1B9A' }]}>Modération (admin)</Text>
+          <Text style={S.menuChevron}>›</Text>
+        </Pressable>
+      )}
+      {!isPremium && (
+        <Pressable style={S.menuPremium} onPress={onPremium}>
+          <CrownIcon size={20} color="#C0A060" />
+          <Text style={S.menuPremiumText}>Passer à Premium</Text>
+        </Pressable>
+      )}
+      <Pressable style={S.menuLogout} onPress={onLogout}>
+        <LogoutIcon size={20} color="#C62828" />
+        <Text style={S.menuLogoutText}>Se déconnecter</Text>
+      </Pressable>
     </View>
   );
 }
@@ -1230,6 +1610,45 @@ const S = StyleSheet.create({
   tabLabelActive: { color: C.wine, fontFamily: Fonts.bodyBold },
   scroll: { flex: 1 },
   section: { padding: 16, gap: 12 },
+  backToMenu: {
+    paddingVertical: 10, paddingHorizontal: 14,
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    backgroundColor: '#fff', borderRadius: 12, borderWidth: 1.5, borderColor: '#8B0030',
+  },
+  backToMenuArrow: { fontFamily: Fonts.bodyBold, fontSize: 18, color: '#8B0030', lineHeight: 18 },
+  backToMenuText: { fontFamily: Fonts.bodyBold, fontSize: 14, color: '#8B0030' },
+  subHeaderRow: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    marginHorizontal: 16, marginBottom: 8, gap: 8,
+  },
+  startTastingBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    backgroundColor: '#8B0030', borderRadius: 12, paddingVertical: 10, paddingHorizontal: 14,
+  },
+  startTastingBtnText: { fontFamily: Fonts.bodyBold, fontSize: 13, color: '#fff' },
+  menuEntry: {
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#E8D5DB',
+    paddingHorizontal: 14, paddingVertical: 13,
+  },
+  menuLabel: { fontFamily: Fonts.bodySemi, fontSize: 14, color: '#1A0008', flex: 1 },
+  menuBadge: {
+    backgroundColor: '#8B0030', minWidth: 22, height: 22, borderRadius: 11,
+    alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6,
+  },
+  menuBadgeText: { fontFamily: Fonts.bodyBold, fontSize: 11, color: '#fff' },
+  menuChevron: { fontFamily: Fonts.bodyBold, fontSize: 20, color: '#C8B4BB' },
+  menuPremium: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+    backgroundColor: '#1A0008', borderRadius: 14, paddingVertical: 14, marginTop: 8,
+  },
+  menuPremiumText: { fontFamily: Fonts.bodyBold, fontSize: 14, color: '#F5E6C8' },
+  menuLogout: {
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#E8D5DB',
+    paddingHorizontal: 14, paddingVertical: 13, marginTop: 8,
+  },
+  menuLogoutText: { fontFamily: Fonts.bodyBold, fontSize: 14, color: '#C62828', flex: 1 },
   searchEntry: {
     backgroundColor: C.white, borderRadius: 14,
     borderWidth: 1.5, borderColor: C.border,
@@ -1281,6 +1700,27 @@ const S = StyleSheet.create({
   // Settings rows
   settingsRow: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.white, padding: 14, borderBottomWidth: 1, borderBottomColor: C.border },
   settingsIcon: { width: 26, alignItems: 'center' },
+  dangerZone: { marginTop: 4, gap: 8 },
+  dangerZoneTitle: {
+    fontFamily: Fonts.bodySemi, fontSize: 11, color: '#C62828',
+    textTransform: 'uppercase', letterSpacing: 0.8,
+  },
+  resetProgressBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    backgroundColor: '#fff', borderRadius: 14, padding: 16,
+    borderWidth: 1.5, borderColor: '#E65100',
+  },
+  resetProgressText: { fontFamily: Fonts.bodyBold, fontSize: 15, color: '#E65100' },
+  resetProgressSub: { fontFamily: Fonts.body, fontSize: 12, color: '#9E8A8F', marginTop: 2 },
+  deleteAccountBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    backgroundColor: '#C62828', borderRadius: 14, padding: 16,
+    shadowColor: '#C62828', shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25, shadowRadius: 6, elevation: 3,
+  },
+  deleteAccountBtnDisabled: { opacity: 0.6 },
+  deleteAccountText: { fontFamily: Fonts.bodyBold, fontSize: 15, color: '#fff' },
+  deleteAccountSub: { fontFamily: Fonts.body, fontSize: 12, color: 'rgba(255,255,255,0.8)', marginTop: 2 },
   settingsLabel: { fontFamily: Fonts.bodySemi, fontSize: 15, color: C.text },
   settingsSub: { fontFamily: Fonts.body, fontSize: 12, color: C.muted, marginTop: 1 },
   settingsChevron: { fontSize: 20, color: C.muted },
@@ -1320,8 +1760,17 @@ const S = StyleSheet.create({
   cavePillsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
   cavePill: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#F0EDE8', borderRadius: 10, paddingHorizontal: 7, paddingVertical: 2 },
   cavePillText: { fontFamily: Fonts.body, fontSize: 11, color: C.muted },
-  caveMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  caveMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
   caveMeta: { fontFamily: Fonts.body, fontSize: 11, color: C.muted },
+  actionBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
+  actionSheet: { margin: 16, padding: 12, gap: 8, backgroundColor: C.white, borderRadius: 18 },
+  actionBtn: { borderRadius: 12, borderWidth: 1, borderColor: C.border, paddingVertical: 14, alignItems: 'center' },
+  actionBtnText: { fontFamily: Fonts.bodySemi, fontSize: 14, color: C.text },
+  actionPrimary: { backgroundColor: C.wine, borderColor: C.wine },
+  actionPrimaryText: { color: '#fff', fontFamily: Fonts.bodyBold },
+  actionCancel: { borderColor: 'transparent', backgroundColor: '#F0EDE8' },
+  actionCancelText: { fontFamily: Fonts.bodyBold, fontSize: 14, color: C.muted },
+  actionDangerText: { color: C.wine, fontFamily: Fonts.bodyBold },
   qtyPill: { backgroundColor: C.wine + '18', borderRadius: 8, paddingHorizontal: 6, paddingVertical: 1 },
   qtyPillText: { fontFamily: Fonts.bodySemi, fontSize: 11, color: C.wine },
   caveStars: { fontFamily: Fonts.body, fontSize: 13, color: '#C0A060' },
@@ -1338,15 +1787,6 @@ const S = StyleSheet.create({
   deleteBtnText: { fontFamily: Fonts.bodySemi, fontSize: 13, color: '#C62828' },
 
   // Tasting history
-  freeTastingBtn: {
-    flexDirection: 'row', alignItems: 'center', gap: 12,
-    backgroundColor: C.white, borderRadius: 14, padding: 14,
-    borderWidth: 1.5, borderColor: C.border,
-  },
-  freeTastingEmoji: { fontSize: 24 },
-  freeTastingTitle: { fontFamily: Fonts.bodyBold, fontSize: 14, color: C.text },
-  freeTastingSub: { fontFamily: Fonts.body, fontSize: 11, color: C.muted, marginTop: 1 },
-  freeTastingArrow: { fontFamily: Fonts.bodyBold, fontSize: 18, color: C.wine },
   tastingCard: {
     backgroundColor: C.white, borderRadius: 14, borderWidth: 1,
     borderColor: C.border, padding: 14, gap: 10,
@@ -1360,6 +1800,33 @@ const S = StyleSheet.create({
   tastingBottleName: { fontFamily: Fonts.body, fontSize: 13, color: C.text, flex: 1 },
   tastingBottleComment: { fontFamily: Fonts.body, fontSize: 12, color: C.muted, fontStyle: 'italic', marginTop: 2 },
   tastingBottleStars: { fontFamily: Fonts.body, fontSize: 12, color: '#C0A060' },
+  tastingStarsEmpty: { color: C.border },
+  tastingNotRated: { fontFamily: Fonts.bodySemi, fontSize: 10, color: C.muted },
+  tastingCardComment: {
+    fontFamily: Fonts.body, fontSize: 13, color: C.text, lineHeight: 20,
+    fontStyle: 'italic', backgroundColor: '#FBF0F3', borderRadius: 10, padding: 10,
+  },
+  tastingCardFooter: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+    borderTopWidth: 1, borderTopColor: C.border, paddingTop: 8,
+  },
+  tastingCardMeta: { fontFamily: Fonts.body, fontSize: 11, color: C.muted, flexShrink: 1 },
+  tastingCardActions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  tastingCardLink: { fontFamily: Fonts.bodySemi, fontSize: 11, color: C.wine },
+  tastingDeleteBtn: {
+    width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: '#FFF5F5', borderWidth: 1, borderColor: '#F3C9C9',
+  },
+
+  tastingStats: {
+    flexDirection: 'row', backgroundColor: C.white, borderRadius: 14,
+    borderWidth: 1, borderColor: C.border, paddingVertical: 12,
+  },
+  tastingStat: { flex: 1, alignItems: 'center', gap: 1 },
+  tastingStatVal: { fontFamily: Fonts.bodyBold, fontSize: 17, color: C.text },
+  tastingStatLabel: { fontFamily: Fonts.body, fontSize: 10, color: C.muted },
+  tastingToolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  tastingResultCount: { fontFamily: Fonts.body, fontSize: 12, color: C.muted },
 
   // Badges
   badgesSectionTitle: { fontFamily: Fonts.bodySemi, fontSize: 11, color: C.muted, textTransform: 'uppercase', letterSpacing: 1 },
@@ -1397,9 +1864,15 @@ const S = StyleSheet.create({
   photoBtnLabel: { fontFamily: Fonts.bodySemi, fontSize: 12, color: C.muted },
   fieldLabel: { fontFamily: Fonts.bodySemi, fontSize: 13, color: C.muted, marginTop: 8 },
   fieldLabelRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 },
-  aiChip: { flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: 16, borderWidth: 1.5, borderColor: '#C0A060', backgroundColor: '#FFF9EF', paddingHorizontal: 10, paddingVertical: 3, minHeight: 26, justifyContent: 'center' },
-  aiChipIcon: { fontSize: 13 },
-  aiChipText: { fontFamily: Fonts.bodyBold, fontSize: 12, color: '#8B6E00' },
+  aiChip: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+    borderRadius: 12, backgroundColor: C.wine, paddingHorizontal: 14, paddingVertical: 12,
+    minHeight: 44, marginBottom: 10,
+    shadowColor: C.wine, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.25,
+    shadowRadius: 6, elevation: 4,
+  },
+  aiChipIcon: { fontSize: 16, color: '#fff' },
+  aiChipText: { fontFamily: Fonts.bodyBold, fontSize: 14, color: '#fff' },
   aiHint: { fontFamily: Fonts.body, fontSize: 11, color: C.muted, fontStyle: 'italic', marginTop: 4 },
   fieldInput: { backgroundColor: C.white, borderRadius: 12, borderWidth: 1.5, borderColor: C.border, paddingHorizontal: 14, paddingVertical: 12, fontFamily: Fonts.body, fontSize: 14, color: C.text },
   colorRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },

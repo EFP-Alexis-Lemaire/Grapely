@@ -9,9 +9,7 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { getCourse } from '@/data/courses';
-import { isLessonFree } from '@/data/lessons';
 import { useUserStore } from '@/store/useUserStore';
-import PremiumLock from '@/components/PremiumLock';
 import { triggerDropReward } from '@/lib/dropsService';
 import type { Course, Activity } from '@/data/courseTypes';
 import LessonEngine from '@/components/lesson/LessonEngine';
@@ -58,7 +56,6 @@ function flattenWithModule(course: Course) {
 export default function ReviewScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const isPremium = useUserStore((s) => s.profile?.isPremium ?? false);
   const userId = useUserStore((s) => s.profile?.id ?? null);
   const course = getCourse(id);
 
@@ -78,10 +75,7 @@ export default function ReviewScreen() {
     );
   }
 
-  // Verrou Premium : les gratuits ne révisent que les leçons gratuites
-  if (!isPremium && !isLessonFree(id)) {
-    return <PremiumLock title="Révision Premium" />;
-  }
+  // La révision est accessible pour toutes les leçons, sans Premium.
 
   const flat = flattenWithModule(course);
 

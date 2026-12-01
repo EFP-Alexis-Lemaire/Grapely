@@ -1,4 +1,6 @@
+import { getPracticalContent } from '@/data/courses/practicalContent';
 import type {
+  Activity,
   Course,
   CourseModule,
   FillActivity,
@@ -106,6 +108,7 @@ export function buildRegionCourse(s: RegionSpec): Course {
         { type: 'slide', id: `${p}_s4`, ...s.cepagesSlide },
         { type: 'pair', id: `${p}_p1`, ...s.cepagesPair },
         { type: 'qcm', id: `${p}_q2`, ...s.cepagesQcm },
+        { type: 'qcm', id: `${p}_q5`, ...s.testQcm1 },
         { type: 'spot', id: `${p}_sp1`, ...s.cepagesSpot },
       ],
     },
@@ -118,6 +121,7 @@ export function buildRegionCourse(s: RegionSpec): Course {
         { type: 'spot', id: `${p}_sp2`, ...s.appellationSpot },
         { type: 'label', id: `${p}_l1`, mapKey: `${s.id}_labels`, ...s.appellationLabel },
         { type: 'qcm', id: `${p}_q3`, ...s.appellationQcm },
+        { type: 'sort', id: `${p}_so2`, instruction: `VRAI ou FAUX sur ${s.title} ?`, cards: s.testSort },
       ],
     },
     {
@@ -128,21 +132,66 @@ export function buildRegionCourse(s: RegionSpec): Course {
         { type: 'slide', id: `${p}_s6`, ...s.maisonsSlide },
         { type: 'pair', id: `${p}_p2`, ...s.maisonsPair },
         { type: 'qcm', id: `${p}_q4`, ...s.maisonsQcm },
+        { type: 'qcm', id: `${p}_q6`, ...s.testQcm2 },
       ],
     },
     {
-      id: `${s.id}_test_final`,
-      title: 'Test final',
-      emoji: '🏆',
-      activities: [
-        { type: 'qcm', id: `${p}_q5`, ...s.testQcm1 },
-        { type: 'sort', id: `${p}_so2`, instruction: `VRAI ou FAUX — test final ${s.title}`, cards: s.testSort },
-        { type: 'qcm', id: `${p}_q6`, ...s.testQcm2 },
-      ],
+      id: `${s.id}_en_pratique`,
+      title: 'En pratique',
+      emoji: '🍽️',
+      activities: buildPracticalActivities(s.id, s.title, p),
     },
   ];
 
   return { id: s.id, title: s.title, color: s.color, modules };
+}
+
+/**
+ * Nouveau module de clôture : service, accord mets-vin et geste du sommelier.
+ * Remplace l'ancien « Test final » — les anciennes questions sont désormais
+ * réparties dans les chapitres cépages, appellations et maisons.
+ */
+function buildPracticalActivities(id: string, title: string, p: string): Activity[] {
+  const c = getPracticalContent(id, title);
+  const dish = c.dish.charAt(0).toUpperCase() + c.dish.slice(1);
+
+  return [
+    {
+      type: 'slide',
+      id: `${p}_s8`,
+      emoji: '🍽️',
+      title: `À table avec ${title}`,
+      body: `Un vin ne se juge pas seulement dans le verre : il se sert, se partage et se met à table.\n\nAvec un vin de ${title}, pars sur ${c.pairing}. Sers-le à ${c.temperature} : la température change complètement l'équilibre entre acidité, tanins et arômes.\n\nLe geste du sommelier : ${c.gesture}. Pas de cérémonie — juste un peu d'attention pour que le vin parle avant le plat.`,
+      highlight: `${c.temperature} · ${c.pairing}`,
+      tip: c.gesture,
+    },
+    {
+      type: 'qcm',
+      id: `${p}_q8`,
+      question: `Tu reçois un vin de ${title}. Comment le sers-tu ?`,
+      choices: [
+        { id: 'a', label: `${c.temperature}, ${c.gesture.charAt(0).toLowerCase()}${c.gesture.slice(1)}` },
+        { id: 'b', label: 'Bien glacé, directement sorti du réfrigérateur' },
+        { id: 'c', label: 'Très chaud, près du radiateur ou au soleil' },
+        { id: 'd', label: 'Ouvert la veille et laissé à l\'air libre' },
+      ],
+      correctId: 'a',
+      explanation: `Pour un vin de ${title}, vise ${c.temperature}. ${c.gesture}. Trop froid, le vin masque ses arômes ; trop chaud, l'alcool prend le dessus ; trop longtemps ouvert, il s'épuise.`,
+    },
+    {
+      type: 'spot',
+      id: `${p}_sp4`,
+      question: `Quel accord choisir avec un vin de ${title} ?`,
+      cards: [
+        { id: 'a', emoji: '🍽️', label: dish },
+        { id: 'b', emoji: '🍰', label: 'Un dessert très sucré' },
+        { id: 'c', emoji: '🧂', label: 'Un plat trop salé' },
+        { id: 'd', emoji: '🌶️', label: 'Un plat très épicé' },
+      ],
+      correctId: 'a',
+      explanation: `${dish} : c'est l'accord qui met le vin de ${title} en valeur. À l'inverse, sucre, sel et piment écrasent les arômes et rendent le vin amer ou brûlant.`,
+    },
+  ];
 }
 
 function qcm(

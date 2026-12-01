@@ -1,4 +1,5 @@
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 const OPENAI_KEY = Deno.env.get('OPENAI_API_KEY') ?? '';
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
@@ -9,7 +10,9 @@ const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
 // le modèle, on plafonne les tokens et on refuse le streaming. Les limites
 // métier (quotas gratuits) restent vérifiées côté app, mais le coût OpenAI
 // par appel est désormais borné quoi que l'appelant envoie.
-const FORCED_MODEL = 'gpt-4o';
+// ── Modèles : full pour la qualité, mini (17x moins cher) pour l'extraction ──
+const FULL_MODEL = 'gpt-4o';
+const MINI_MODEL = 'gpt-4o-mini';
 const MAX_OUTPUT_TOKENS = 600;
 const MAX_INPUT_CHARS = 20000;
 
@@ -66,7 +69,36 @@ async function requireAuthenticatedUser(req: Request) {
   return await resp.json();
 }
 
-async function openAiChat(body: Record<string, unknown>) {
+// ── Quota IA journalier anti-spam ───────────────────────────────────────────
+// 30 appels/jour en gratuit, 150 en premium. Compteur atomique côté serveur
+// (la limite ne peut pas être contournée depuis l'app).
+
+const FREE_DAILY_AI = 30;
+const PREMIUM_DAILY_AI = 150;
+const QUOTA_MESSAGE =
+  'Quota IA du jour atteint. Reviens demain — ou passe à Premium pour continuer sans compter.';
+
+async function checkAiQuota(admin: any, userId: string): Promise<boolean> {
+  const { data: prof } = await admin
+    .from('profiles')
+    .select('is_premium')
+    .eq('id', userId)
+    .maybeSingle();
+  const limit = prof?.is_premium ? PREMIUM_DAILY_AI : FREE_DAILY_AI;
+  const today = new Date().toISOString().slice(0, 10);
+  const { data, error } = await admin.rpc('bump_ai_usage', {
+    p_user_id: userId,
+    p_day: today,
+    p_limit: limit,
+  });
+  if (error) {
+    console.error('bump_ai_usage error:', error.message);
+    return true; // fail-open : ne jamais bloquer sur une erreur technique
+  }
+  return data === true;
+}
+
+async function openAiChat(body: Record<string, unknown>, model: string = FULL_MODEL) {
   if (!OPENAI_KEY) throw new Error('OPENAI_API_KEY missing');
 
   const response = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -75,9 +107,9 @@ async function openAiChat(body: Record<string, unknown>) {
       Authorization: `Bearer ${OPENAI_KEY}`,
       'Content-Type': 'application/json',
     },
-    // Modèle forcé APRÈS le spread : l'appelant ne peut pas le surcharger
-    // vers un modèle plus cher.
-    body: JSON.stringify({ ...body, model: FORCED_MODEL, stream: false }),
+    // Modèle choisi serveur (le client suggère un tier, jamais un modèle) :
+    // impossible de forcer un modèle plus cher depuis l'app.
+    body: JSON.stringify({ ...body, model, stream: false }),
   });
 
   const data = await response.json();
@@ -93,12 +125,23 @@ serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
 
   try {
-    await requireAuthenticatedUser(req);
+    const user = await requireAuthenticatedUser(req);
     const body = await req.json();
     const action = body.action ?? 'tasting-feedback';
 
+    if (action === 'chat-completion' || action === 'tasting-feedback') {
+      const admin = createClient(
+        SUPABASE_URL,
+        Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+      );
+      if (!(await checkAiQuota(admin, user.id))) {
+        return json({ error: QUOTA_MESSAGE });
+      }
+    }
+
     if (action === 'chat-completion') {
-      const data = await openAiChat(sanitizeChatRequest(body.request));
+      const model = body.tier === 'mini' ? MINI_MODEL : FULL_MODEL;
+      const data = await openAiChat(sanitizeChatRequest(body.request), model);
       return json({ data });
     }
 
@@ -127,7 +170,7 @@ serve(async (req) => {
         messages: [
           {
             role: 'system',
-            content: `Tu es Goutte, le sommelier IA de Grapely. Tu guides l'utilisateur dans sa degustation avec bienveillance et pedagogie.\nContexte de la lecon : ${region}.\n${wineInfo}\nReponds en francais, maximum 150 mots, et termine par une question ou une invitation a continuer.\nMise en forme : jamais de titres avec # ou ###, gras parcimonieux, listes courtes, 2 emojis max.`,
+            content: `Tu es Goutte, le sommelier IA de Rovinna. Tu guides l'utilisateur dans sa degustation avec bienveillance et pedagogie.\nContexte de la lecon : ${region}.\n${wineInfo}\nReponds en francais, maximum 150 mots, et termine par une question ou une invitation a continuer.\nMise en forme : jamais de titres avec # ou ###, gras parcimonieux, listes courtes, 2 emojis max.`,
           },
           { role: 'user', content: userMessage },
         ],

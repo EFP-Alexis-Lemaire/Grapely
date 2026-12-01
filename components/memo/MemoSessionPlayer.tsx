@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { MemoCardWithActivity } from '@/store/useMemoStore';
@@ -41,6 +41,24 @@ export default function MemoSessionPlayer({ cards, onCardComplete, onPin, onMast
 
   const total = cards.length;
   const current = cards[index];
+
+  // Reset complet quand une NOUVELLE session arrive (sinon l'index pointe
+  // dans le vide → écran blanc sans boutons)
+  // On compare les IDs pour éviter le reset quand le store recharge les mêmes cartes
+  const cardsKey = cards.map((c) => c.activityId).join(',');
+  const prevKeyRef = useRef(cardsKey);
+  useEffect(() => {
+    if (prevKeyRef.current === cardsKey) return; // mêmes cartes → pas de reset
+    prevKeyRef.current = cardsKey;
+    setIndex(0);
+    setResults([]);
+    setLastCorrect(null);
+    setShowPinMenu(false);
+    setActivityKey(0);
+    completedRef.current = false;
+    progressAnim.setValue(0);
+    slideAnim.setValue(0);
+  }, [cardsKey]);
 
   function animateToNext(next: number) {
     Animated.timing(slideAnim, { toValue: -30, duration: 150, useNativeDriver: true }).start(() => {
@@ -148,6 +166,7 @@ export default function MemoSessionPlayer({ cards, onCardComplete, onPin, onMast
       {showPinMenu && lastCorrect !== null && (
         <View style={[
           styles.pinMenu,
+          // La barre d'onglets est masquée pendant la session : le menu reste au ras du bas.
           { paddingBottom: insets.bottom + 12, bottom: 0 },
         ]}>
           <Pressable

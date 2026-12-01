@@ -1,5 +1,5 @@
 -- ============================================================
--- Grapely — Migration 014 : recherche de vins (IA + wishlist)
+-- Rovinna — Migration 014 : recherche de vins (IA + wishlist)
 -- Chaque recherche IA est mise en cache par utilisateur (clé
 -- normalisée) : 1 recherche = 1 ligne. Les gratuits sont
 -- limités à 1 ligne ; les favoris (wishlist) sont rejouables.

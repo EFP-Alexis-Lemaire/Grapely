@@ -1,5 +1,5 @@
 -- ============================================================
--- Grapely — Migration 004 : système mémo (SRS)
+-- Rovinna — Migration 004 : système mémo (SRS)
 -- À exécuter dans : Supabase Dashboard → SQL Editor
 -- ============================================================
 

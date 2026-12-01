@@ -1,7 +1,9 @@
-import { WineLevel } from '@/store/useUserStore';
+﻿import { WineLevel } from '@/store/useUserStore';
 
 export type LessonId =
   | 'bases'
+  | 'degustation'
+  | 'accords'
   | 'bourgogne'
   | 'bordeaux'
   | 'champagne'
@@ -25,7 +27,13 @@ export type LessonId =
   | 'californie'
   | 'oregon'
   | 'argentine_chili'
-  | 'australie_nz';
+  | 'australie_nz'
+  | 'sicile'
+  | 'lisbonne'
+  | 'jerez'
+  | 'tokaj'
+  | 'santorin'
+  | 'georgie';
 
 export type LessonCountry =
   | 'fondation'
@@ -35,10 +43,14 @@ export type LessonCountry =
   | 'portugal'
   | 'allemagne'
   | 'usa'
-  | 'nouveau_monde';
+  | 'argentine'
+  | 'australie'
+  | 'hongrie'
+  | 'grece'
+  | 'georgie';
 
 export const COUNTRY_ORDER: LessonCountry[] = [
-  'fondation', 'france', 'italie', 'espagne', 'portugal', 'allemagne', 'usa', 'nouveau_monde',
+  'fondation', 'france', 'italie', 'espagne', 'portugal', 'allemagne', 'usa', 'argentine', 'australie', 'hongrie', 'grece', 'georgie',
 ];
 
 export const COUNTRY_LABELS: Record<LessonCountry, string> = {
@@ -49,7 +61,11 @@ export const COUNTRY_LABELS: Record<LessonCountry, string> = {
   portugal: 'Portugal',
   allemagne: 'Allemagne',
   usa: 'États-Unis',
-  nouveau_monde: 'Nouveau Monde',
+  argentine: 'Argentine & Chili',
+  australie: 'Australie & N-Z',
+  hongrie: 'Hongrie',
+  grece: 'Grèce',
+  georgie: 'Géorgie',
 };
 
 export interface Lesson {
@@ -87,6 +103,42 @@ export const LESSONS: Lesson[] = [
     description:
       'Comprendre ce qu\'est le vin, comment il est fait, et pourquoi il existe autant de styles différents.',
     keyPoints: ['Région ≠ Appellation ≠ Cépage', 'Rouge, blanc, rosé, bulles', 'Comment lire une étiquette'],
+    available: true,
+  },
+  {
+    id: 'degustation',
+    title: "L'art de la dégustation",
+    subtitle: 'Voir, sentir, goûter comme un pro',
+    emoji: '👁️',
+    color: '#8B0030',
+    colorLight: '#FBF0F3',
+    country: 'fondation',
+    difficulty: 2,
+    durationMin: 30,
+    bottleCount: 3,
+    isFoundation: true,
+    recommendedFor: ['amateur', 'passionne'],
+    description:
+      "Apprendre à regarder, sentir et goûter : structure du vin, vocabulaire des arômes, méthode en cinq temps et reconnaissance des défauts.",
+    keyPoints: ['Robe, nez, bouche', 'Acidité, tanins, finale', 'Reconnaître les défauts'],
+    available: true,
+  },
+  {
+    id: 'accords',
+    title: 'Accords mets & vins',
+    subtitle: 'Le bon vin au bon plat',
+    emoji: '🍽️',
+    color: '#1A0008',
+    colorLight: '#F5F0F1',
+    country: 'fondation',
+    difficulty: 2,
+    durationMin: 30,
+    bottleCount: 3,
+    isFoundation: true,
+    recommendedFor: ['expert'],
+    description:
+      "Les règles d'accord, les pièges classiques (piment, artichaut, vinaigrette), les fromages, les cuisines du monde et l'ordre du repas.",
+    keyPoints: ['Acidité, gras, tanins', 'Piment et umami', 'Fromages et desserts'],
     available: true,
   },
 
@@ -506,7 +558,7 @@ export const LESSONS: Lesson[] = [
     emoji: '⛰️',
     color: '#4E342E',
     colorLight: '#EFEBE9',
-    country: 'nouveau_monde',
+    country: 'argentine',
     difficulty: 2,
     durationMin: 30,
     bottleCount: 3,
@@ -524,7 +576,7 @@ export const LESSONS: Lesson[] = [
     emoji: '🌏',
     color: '#00838F',
     colorLight: '#E0F7FA',
-    country: 'nouveau_monde',
+    country: 'australie',
     difficulty: 2,
     durationMin: 30,
     bottleCount: 3,
@@ -535,16 +587,116 @@ export const LESSONS: Lesson[] = [
     keyPoints: ['Shiraz vs Syrah', 'Marlborough Sauvignon', 'Hunter Valley'],
     available: true,
   },
+  {
+    id: 'sicile',
+    title: 'Sicile',
+    subtitle: "Nero d'Avola, Etna et Marsala",
+    emoji: '🏝️',
+    color: '#C62828',
+    colorLight: '#FFEBEE',
+    country: 'italie',
+    difficulty: 2,
+    durationMin: 30,
+    bottleCount: 3,
+    isFoundation: false,
+    recommendedFor: ['debutant', 'amateur', 'passionne'],
+    description: "La plus grande île de Méditerranée : Nero d'Avola, Etna, Cerasuolo di Vittoria, Marsala.",
+    keyPoints: ["Nero d'Avola", "Etna Rosso", "Marsala muté"],
+    available: true,
+  },
+  {
+    id: 'lisbonne',
+    title: 'Lisbonne',
+    subtitle: 'Bucelas, Colares et Setúbal',
+    emoji: '🌊',
+    color: '#00695C',
+    colorLight: '#E0F2F1',
+    country: 'portugal',
+    difficulty: 2,
+    durationMin: 30,
+    bottleCount: 3,
+    isFoundation: false,
+    recommendedFor: ['debutant', 'amateur', 'passionne'],
+    description: 'La capitale portugaise : Bucelas (Arinto), Colares (Ramisco sur sable), Setúbal (Moscatel).',
+    keyPoints: ['Colares sur sable', 'Bucelas frais', 'Setúbal muté'],
+    available: true,
+  },
+  {
+    id: 'jerez',
+    title: 'Jerez',
+    subtitle: 'Le triangle du Xérès',
+    emoji: '🔺',
+    color: '#F9A825',
+    colorLight: '#FFF8E1',
+    country: 'espagne',
+    difficulty: 3,
+    durationMin: 30,
+    bottleCount: 3,
+    isFoundation: false,
+    recommendedFor: ['amateur', 'passionne', 'expert'],
+    description: 'Le Xérès (Sherry) : Fino, Amontillado, Oloroso, Pedro Ximénez.',
+    keyPoints: ['Flor', 'Palomino', 'Styles de Xérès'],
+    available: true,
+  },
+  {
+    id: 'tokaj',
+    title: 'Tokaj',
+    subtitle: 'Le roi des vins, le vin des rois',
+    emoji: '🇭🇺',
+    color: '#F57F17',
+    colorLight: '#FFF3E0',
+    country: 'hongrie',
+    difficulty: 3,
+    durationMin: 30,
+    bottleCount: 3,
+    isFoundation: false,
+    recommendedFor: ['amateur', 'passionne', 'expert'],
+    description: 'La Hongrie : Furmint, Tokaj Aszú, puttonyos, botrytis.',
+    keyPoints: ['Furmint', 'Botrytis', 'Puttonyos'],
+    available: true,
+  },
+  {
+    id: 'santorin',
+    title: 'Santorin',
+    subtitle: 'Assyrtiko, Vinsanto, volcan',
+    emoji: '🇬🇷',
+    color: '#0277BD',
+    colorLight: '#E1F5FE',
+    country: 'grece',
+    difficulty: 3,
+    durationMin: 30,
+    bottleCount: 3,
+    isFoundation: false,
+    recommendedFor: ['amateur', 'passionne', 'expert'],
+    description: 'La Grèce : Assyrtiko de Santorin, Vinsanto, Némée, Naoussa.',
+    keyPoints: ['Assyrtiko', 'Vinsanto', 'Kouloura'],
+    available: true,
+  },
+  {
+    id: 'georgie',
+    title: 'Géorgie',
+    subtitle: 'Qvevri, Saperavi, berceau du vin',
+    emoji: '🇬🇪',
+    color: '#8E24AA',
+    colorLight: '#F3E5F5',
+    country: 'georgie',
+    difficulty: 3,
+    durationMin: 30,
+    bottleCount: 3,
+    isFoundation: false,
+    recommendedFor: ['amateur', 'passionne', 'expert'],
+    description: 'La Géorgie : Saperavi, Rkatsiteli, qvevri, orange wines.',
+    keyPoints: ['Saperavi', 'Qvevri', 'Vin ambré'],
+    available: true,
+  },
 ];
 
 export function getRecommendedLesson(level: WineLevel): Lesson {
-  if (level === 'debutant') {
-    return LESSONS.find((l) => l.id === 'bases')!;
-  }
-  const match = LESSONS.find(
-    (l) => l.available && l.recommendedFor.includes(level) && !l.isFoundation
+  const id = START_LESSON_BY_LEVEL[level] ?? 'bases';
+  return (
+    LESSONS.find((l) => l.id === id && l.available) ??
+    LESSONS.find((l) => l.id === 'bases')!
   );
-  return match ?? LESSONS.find((l) => l.id === 'bourgogne')!;
 }
 
 export function getSortedLessons(): Lesson[] {
@@ -571,10 +723,27 @@ export const DIFFICULTY_LABELS: Record<number, string> = {
   4: 'Expert',
 };
 
-// ── Freemium : leçons gratuites (même sans Premium) ──────────────────────────
-// Les leçons événement éphémères sont gratuites pour tous (acquisition).
+export const WINE_LEVEL_LABELS: Record<WineLevel, string> = {
+  debutant: 'Débutant',
+  amateur: 'Amateur',
+  passionne: 'Passionné',
+  expert: 'Expert',
+};
 
-const FREE_LESSON_IDS: string[] = ['bases', 'bourgogne', 'halloween_2026'];
+// Onboarding : 4 niveaux déclarés, 3 points de départ "Fondations".
+// amateur + passionné = connaisseur, expert = pro.
+const START_LESSON_BY_LEVEL: Record<WineLevel, LessonId> = {
+  debutant: 'bases',
+  amateur: 'degustation',
+  passionne: 'degustation',
+  expert: 'accords',
+};
+
+// ── Ancien découpage freemium (conservé pour compatibilité) ──────────────────
+// Toutes les leçons sont désormais accessibles à tous ; seules les fonctions
+// IA restent limitées pour les comptes gratuits.
+
+const FREE_LESSON_IDS: string[] = ['bases', 'bourgogne', 'halloween_2026', 'christmas_2026'];
 
 export function isLessonFree(id: string | undefined | null): boolean {
   if (!id) return false;

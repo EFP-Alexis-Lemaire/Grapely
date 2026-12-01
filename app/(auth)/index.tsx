@@ -21,7 +21,7 @@ import { Fonts } from '@/constants/fonts';
 
 WebBrowser.maybeCompleteAuthSession();
 
-type AuthMode = 'welcome' | 'login' | 'signup' | 'check_email';
+type AuthMode = 'welcome' | 'login' | 'signup' | 'check_email' | 'reset' | 'reset_sent';
 
 export default function AuthScreen() {
   const [mode, setMode] = useState<AuthMode>('welcome');
@@ -58,7 +58,7 @@ export default function AuthScreen() {
           email: cleanEmail,
           password,
           options: {
-            emailRedirectTo: makeRedirectUri({ scheme: 'grapely', path: 'auth/callback' }),
+            emailRedirectTo: makeRedirectUri({ scheme: 'rovinna', path: 'auth/callback' }),
           },
         });
         if (error) throw error;
@@ -84,10 +84,31 @@ export default function AuthScreen() {
     }
   }
 
+  async function handlePasswordReset() {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      Alert.alert('Email invalide', "Vérifie ton adresse email.");
+      return;
+    }
+    setEmail(cleanEmail);
+    setLoading(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: makeRedirectUri({ scheme: 'rovinna', path: 'auth/reset' }),
+      });
+      if (error) throw error;
+      setMode('reset_sent');
+    } catch (err: any) {
+      Alert.alert('Erreur', err?.message ?? 'Envoi impossible pour le moment.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function handleGoogle() {
     setLoading(true);
     try {
-      const redirectTo = makeRedirectUri({ scheme: 'grapely', path: 'auth/callback' });
+      const redirectTo = makeRedirectUri({ scheme: 'rovinna', path: 'auth/callback' });
       const { data, error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: { redirectTo, skipBrowserRedirect: true },
@@ -189,7 +210,7 @@ export default function AuthScreen() {
       <View style={styles.container}>
         <View style={styles.topSection}>
           <Mascot size={140} mood="happy" />
-          <Text style={styles.appName}>Grapely</Text>
+          <Text style={styles.appName}>Rovinna</Text>
           <Text style={styles.tagline}>Découvre le vin, défie tes amis.</Text>
         </View>
 
@@ -237,6 +258,70 @@ export default function AuthScreen() {
           </View>
         )}
       </View>
+    );
+  }
+
+  // ── Mot de passe oublié ────────────────────────────────────────────────────
+  if (mode === 'reset' || mode === 'reset_sent') {
+    return (
+      <KeyboardAvoidingView
+        style={styles.container}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView
+          contentContainerStyle={styles.formScroll}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <Pressable style={styles.backButton} onPress={() => setMode('login')}>
+            <Text style={styles.backText}>← Retour</Text>
+          </Pressable>
+
+          <Mascot size={80} mood="thinking" />
+
+          <Text style={styles.formTitle}>Mot de passe oublié</Text>
+
+          {mode === 'reset_sent' ? (
+            <>
+              <Text style={[styles.linkText, { lineHeight: 22 }]}>
+                Un email vient d'être envoyé à{'\n'}
+                <Text style={styles.linkBold}>{email}</Text>
+                {'\n'}Clique sur le lien pour choisir un nouveau mot de passe.
+              </Text>
+              <Pressable
+                style={[styles.primaryButton, loading && styles.buttonDisabled]}
+                onPress={() => setMode('login')}
+                disabled={loading}
+              >
+                <Text style={styles.primaryButtonText}>Retour à la connexion</Text>
+              </Pressable>
+            </>
+          ) : (
+            <>
+              <TextInput
+                style={styles.input}
+                placeholder="Email de ton compte"
+                placeholderTextColor={COLORS.muted}
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoComplete="email"
+                value={email}
+                onChangeText={setEmail}
+              />
+              <Pressable
+                style={[styles.primaryButton, loading && styles.buttonDisabled]}
+                onPress={handlePasswordReset}
+                disabled={loading}
+              >
+                {loading
+                  ? <ActivityIndicator color="#fff" />
+                  : <Text style={styles.primaryButtonText}>Envoyer le lien</Text>
+                }
+              </Pressable>
+            </>
+          )}
+        </ScrollView>
+      </KeyboardAvoidingView>
     );
   }
 
@@ -302,6 +387,14 @@ export default function AuthScreen() {
             </Text>
           </Text>
         </Pressable>
+
+        {mode === 'login' && (
+          <Pressable onPress={() => setMode('reset')}>
+            <Text style={styles.linkText}>
+              <Text style={styles.linkBold}>Mot de passe oublié ?</Text>
+            </Text>
+          </Pressable>
+        )}
       </ScrollView>
     </KeyboardAvoidingView>
   );

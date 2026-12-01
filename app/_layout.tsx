@@ -7,6 +7,7 @@ import { supabase } from '@/lib/supabase';
 import { useUserStore } from '@/store/useUserStore';
 import { useAppFonts } from '@/hooks/useFonts';
 import { checkDropsExpiry } from '@/lib/dropsService';
+import { syncProviderAvatar } from '@/lib/avatarService';
 import {
   hasPremiumEntitlement,
   initRevenueCat,
@@ -25,6 +26,9 @@ export default function RootLayout() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const { loaded: fontsLoaded } = useAppFonts();
   const isNavigating = useRef(false);
+  // Clé stable de la route courante : le guard se ré-exécute à chaque
+  // navigation (sinon les étapes s'enchaînent sans être re-vérifiées)
+  const segKey = segments.join('/');
 
   // ── Handle deep-link redirect after email confirmation ──────────────────────
   useEffect(() => {
@@ -32,18 +36,38 @@ export default function RootLayout() {
     const handleUrl = async (url: string) => {
       if (!url) return;
 
-      // Supabase puts tokens in the hash fragment or query params
-      const parsed = Linking.parse(url);
-      const params = parsed.queryParams as Record<string, string> | null;
+      const getParam = (name: string) => {
+        const m = url.match(new RegExp(`[#?&]${name}=([^&#]+)`));
+        return m ? decodeURIComponent(m[1]) : null;
+      };
 
-      const accessToken = params?.access_token;
-      const refreshToken = params?.refresh_token;
+      // Flow PKCE moderne (recovery, OAuth) : ?code=... à échanger
+      const code = getParam('code');
+      if (code) {
+        try {
+          await supabase.auth.exchangeCodeForSession(code);
+        } catch (_) {}
+        if (getParam('type') === 'recovery') {
+          router.replace('/auth/reset' as any);
+        }
+        return;
+      }
+
+      // Flow implicite : tokens en query OU en fragment (#access_token=...)
+      // (le lien /verify de Supabase renvoie vers redirect_to avec fragment)
+      const accessToken = getParam('access_token');
+      const refreshToken = getParam('refresh_token');
 
       if (accessToken && refreshToken) {
-        await supabase.auth.setSession({
-          access_token: accessToken,
-          refresh_token: refreshToken,
-        });
+        try {
+          await supabase.auth.setSession({
+            access_token: accessToken,
+            refresh_token: refreshToken,
+          });
+        } catch (_) {}
+        if (getParam('type') === 'recovery') {
+          router.replace('/auth/reset' as any);
+        }
       }
     };
 
@@ -73,7 +97,7 @@ export default function RootLayout() {
         case 'comment':
         case 'friend_milestone':
           if (target.postId) store.setHighlightPostId(target.postId);
-          router.push('/(tabs)/profile');
+          router.push('/feed' as any);
           break;
         case 'drops_reminder':
         case 'streak_danger':
@@ -128,11 +152,19 @@ export default function RootLayout() {
       .maybeSingle()
       .then(async ({ data }) => {
         if (data) {
+          // Photo choisie par l'utilisateur > avatar du provider stocké dans
+          // Supabase Auth (Google/Apple si disponible) > initiales en repli.
+          const avatarUrl = await syncProviderAvatar(
+            session.user.id,
+            session.user,
+            data.avatar_url,
+          );
+
           setProfile({
             id: session.user.id,
             email: session.user.email,
             username: data.username ?? '',
-            avatarUrl: data.avatar_url ?? undefined,
+            avatarUrl,
             wineLevel: data.wine_level ?? 'debutant',
             favoriteStyles: data.favorite_styles ?? [],
             favoriteRegions: data.favorite_regions ?? [],
@@ -146,9 +178,22 @@ export default function RootLayout() {
             currentLessonId: data.current_lesson_id ?? undefined,
             lessonsCompleted: data.lessons_completed ?? [],
             isPremium: data.is_premium ?? false,
+            isAdmin: data.is_admin ?? false,
+            restrictedUntil: data.restricted_until ?? null,
             lessonProgress: data.lesson_progress ?? {},
             examBadges: data.exam_badges ?? {},
           });
+
+          // Enregistre la dernière connexion pour l'analytics admin (throttlé).
+          try {
+            const lastLogin = data.last_login_at ? new Date(data.last_login_at).getTime() : 0;
+            if (Date.now() - lastLogin > 6 * 3600 * 1000) {
+              void supabase
+                .from('profiles')
+                .update({ last_login_at: new Date().toISOString() })
+                .eq('id', session.user.id);
+            }
+          } catch (_) {}
 
           // Vérifier expiration des gouttes (reset si absent depuis > 24h)
           try {
@@ -158,7 +203,7 @@ export default function RootLayout() {
                 id: session.user.id,
                 email: session.user.email,
                 username: data.username ?? '',
-                avatarUrl: data.avatar_url ?? undefined,
+                avatarUrl,
                 wineLevel: data.wine_level ?? 'debutant',
                 favoriteStyles: data.favorite_styles ?? [],
                 favoriteRegions: data.favorite_regions ?? [],
@@ -172,6 +217,8 @@ export default function RootLayout() {
                 currentLessonId: data.current_lesson_id ?? undefined,
                 lessonsCompleted: data.lessons_completed ?? [],
                 isPremium: data.is_premium ?? false,
+             isAdmin: data.is_admin ?? false,
+             restrictedUntil: data.restricted_until ?? null,
                 lessonProgress: data.lesson_progress ?? {},
                 examBadges: data.exam_badges ?? {},
               });
@@ -195,6 +242,12 @@ export default function RootLayout() {
         router.replace('/(auth)');
         setTimeout(() => { isNavigating.current = false; }, 500);
       }
+      return;
+    }
+
+    // Écran reset password : session de recovery, on ne touche à rien
+    if (segments.includes('reset')) {
+      isNavigating.current = false;
       return;
     }
 
@@ -250,7 +303,7 @@ export default function RootLayout() {
           else isNavigating.current = false;
         }
       });
-  }, [session, fontsLoaded]);
+  }, [session, fontsLoaded, segKey]);
 
   // ── Loading splash ────────────────────────────────────────────────────────────
   if (session === undefined || !fontsLoaded) {

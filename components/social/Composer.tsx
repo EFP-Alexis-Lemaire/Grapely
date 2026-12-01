@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   ActivityIndicator, Alert, Image, Pressable, StyleSheet, Text, TextInput, View,
 } from 'react-native';
@@ -24,6 +24,7 @@ export default function Composer({ friends, myUsername, onPublished }: Props) {
   const [publishing, setPublishing] = useState(false);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [photo, setPhoto] = useState<{ b64?: string; uri: string } | null>(null);
+  const lastPublishRef = useRef(0);
 
   function handleChange(value: string) {
     setText(value);
@@ -66,6 +67,11 @@ export default function Composer({ friends, myUsername, onPublished }: Props) {
 
   async function handlePublish() {
     if ((!text.trim() && !photo) || publishing) return;
+    // Anti-flood : 30 s entre deux publications
+    if (Date.now() - lastPublishRef.current < 30000) {
+      Alert.alert('Doucement 🍷', 'Attends quelques secondes avant de republier.');
+      return;
+    }
     setPublishing(true);
     try {
       let photoUrl: string | null = null;
@@ -75,12 +81,20 @@ export default function Composer({ friends, myUsername, onPublished }: Props) {
         photoUrl = await uploadPhoto({ base64: photo.b64, userId: user.id, prefix: 'post' });
       }
       await publishManualPost(text.trim() || 'a partagé une photo', photoUrl);
+      lastPublishRef.current = Date.now();
       setText('');
       setPhoto(null);
       setMentionQuery(null);
       onPublished();
     } catch (err: any) {
-      Alert.alert('Erreur', err?.message ?? 'Impossible de publier.');
+      if (err?.message === 'MODERATED') {
+        Alert.alert(
+          'Publication refusée',
+          'Ce contenu ne respecte pas la charte Rovinna : restons courtois et parlons vin 🍷'
+        );
+      } else {
+        Alert.alert('Erreur', err?.message ?? 'Impossible de publier.');
+      }
     } finally {
       setPublishing(false);
     }
@@ -106,6 +120,7 @@ export default function Composer({ friends, myUsername, onPublished }: Props) {
         onChangeText={handleChange}
         maxLength={500}
       />
+      {/* Charte retirée pour alléger l'interface */}
       {photo && (
         <View style={S.previewRow}>
           <Image source={{ uri: photo.uri }} style={S.preview} />
@@ -151,6 +166,7 @@ const S = StyleSheet.create({
     fontFamily: Fonts.body, fontSize: 14, color: '#1A0008',
     minHeight: 44, maxHeight: 140, lineHeight: 20,
   },
+  charter: { fontFamily: Fonts.body, fontSize: 11, color: '#9E8A8F' },
   suggestBox: {
     borderTopWidth: 1, borderTopColor: '#E8D5DB', paddingTop: 6, gap: 2,
   },

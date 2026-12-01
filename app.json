@@ -1,15 +1,15 @@
 {
   "expo": {
-    "name": "grapely",
+    "name": "rovinna",
     "slug": "grapely",
-    "version": "1.0.0",
-    "scheme": "grapely",
+    "version": "1.3",
+    "scheme": "rovinna",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
       "bundleIdentifier": "app.grapely.mobile",
-      "buildNumber": "11",
+      "buildNumber": "29",
       "supportsTablet": true,
       "usesAppleSignIn": true,
       "config": {
@@ -17,8 +17,8 @@
       },
       "infoPlist": {
         "CFBundleAllowMixedLocalizations": true,
-        "NSCameraUsageDescription": "Grapely utilise l'appareil photo pour analyser les etiquettes de bouteilles et enrichir votre cave.",
-        "NSPhotoLibraryUsageDescription": "Grapely accede a vos photos pour analyser les etiquettes de bouteilles et personnaliser votre cave."
+        "NSCameraUsageDescription": "Rovinna utilise l'appareil photo pour analyser les etiquettes de bouteilles et enrichir votre cave.",
+        "NSPhotoLibraryUsageDescription": "Rovinna accede a vos photos pour analyser les etiquettes de bouteilles et personnaliser votre cave."
       }
     },
     "android": {
@@ -54,11 +54,12 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Grapely accede a vos photos pour analyser les etiquettes de bouteilles et enrichir votre cave.",
-          "cameraPermission": "Grapely utilise l'appareil photo pour analyser les etiquettes de bouteilles et enrichir votre cave.",
+          "photosPermission": "Rovinna accede a vos photos pour analyser les etiquettes de bouteilles et enrichir votre cave.",
+          "cameraPermission": "Rovinna utilise l'appareil photo pour analyser les etiquettes de bouteilles et enrichir votre cave.",
           "microphonePermission": false
         }
-      ]
+      ],
+      "expo-sharing"
     ],
     "extra": {
       "router": {},

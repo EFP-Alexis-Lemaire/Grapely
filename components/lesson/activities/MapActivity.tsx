@@ -24,18 +24,25 @@ interface Props {
 
 // ── Carte statique 100 % JS ─────────────────────────────────────────────────
 // Image Google Static Maps par région (pas de module natif, pas de clé
-// supplémentaire). Le point critique : les bornes GPS sont calculées depuis
-// les dimensions RÉELLES demandées (x2 retina), pas celles affichées —
-// c'était l'erreur d'avant qui décalait toutes les épingles.
+// supplémentaire). Deux pièges corrigés ici :
+//  1) Google PLAFONNE la taille demandée à 640 px par côté. Demander 684 px
+//     renvoyait une image de 640 px alors que les bornes GPS étaient
+//     calculées pour 684 : toutes les épingles étaient décalées (~7 % de la
+//     largeur, soit ~1° sur la carte Italie). On demande donc une taille
+//     <= 640 px, en gardant le ratio de l'écran.
+//  2) `scale=2` sert uniquement à la netteté : la géographie dépend de
+//     `size`, pas de la résolution du PNG. Les maths utilisent donc SIZE_W/H.
 // Zoom fiable par boutons + / − (2 niveaux), pas de pinch bricolé.
 
 const API_KEY = process.env.EXPO_PUBLIC_GOOGLE_MAPS_KEY ?? '';
 const SCREEN_W = Dimensions.get('window').width;
 const CONTAINER_W = SCREEN_W - 48;
 const CONTAINER_H = 300;
-const SCALE = 2; // image demandée en 2x pour la netteté
-const SIZE_W = Math.round(CONTAINER_W * SCALE);
-const SIZE_H = Math.round(CONTAINER_H * SCALE);
+// Limite officielle de l'API Static Maps (plan standard).
+const MAX_MAP_PX = 640;
+// Taille LOGIQUE demandée à Google : <= 640 px, même ratio que le conteneur.
+const SIZE_W = Math.min(MAX_MAP_PX, Math.round(CONTAINER_W * 2));
+const SIZE_H = Math.min(MAX_MAP_PX, Math.round((SIZE_W * CONTAINER_H) / CONTAINER_W));
 const MAX_ZOOM_EXTRA = 2;
 
 // ── Maths Mercator (formule Google Maps) ────────────────────────────────────
@@ -83,23 +90,24 @@ function mercToLat(y: number) {
 
 /** Point touché (en points affichés) → GPS, pour le zoom courant. */
 function pointToLatLng(px: number, py: number, bounds: Bounds) {
-  // Convertir points affichés → pixels réels de l'image
-  const imgX = px * SCALE;
-  const imgY = py * SCALE;
-  const lng = bounds.west + (imgX / SIZE_W) * (bounds.east - bounds.west);
+  // Les points affichés sont une fraction du conteneur : l'image est étirée
+  // pour le remplir, donc la fraction est identique en logique et à l'écran.
+  const fx = px / CONTAINER_W;
+  const fy = py / CONTAINER_H;
+  const lng = bounds.west + fx * (bounds.east - bounds.west);
   const yN = latToMerc(bounds.north);
   const yS = latToMerc(bounds.south);
-  const lat = mercToLat(yN - (imgY / SIZE_H) * (yN - yS));
+  const lat = mercToLat(yN - fy * (yN - yS));
   return { lat, lng };
 }
 
 /** GPS → point affiché (en points), pour le zoom courant. */
 function latLngToPoint(lat: number, lng: number, bounds: Bounds) {
-  const imgX = ((lng - bounds.west) / (bounds.east - bounds.west)) * SIZE_W;
+  const fx = (lng - bounds.west) / (bounds.east - bounds.west);
   const yN = latToMerc(bounds.north);
   const yS = latToMerc(bounds.south);
-  const imgY = ((yN - latToMerc(lat)) / (yN - yS)) * SIZE_H;
-  return { x: imgX / SCALE, y: imgY / SCALE };
+  const fy = (yN - latToMerc(lat)) / (yN - yS);
+  return { x: fx * CONTAINER_W, y: fy * CONTAINER_H };
 }
 
 function buildMapUrl(
@@ -114,7 +122,8 @@ function buildMapUrl(
     `https://maps.googleapis.com/maps/api/staticmap` +
     `?center=${center.lat},${center.lng}` +
     `&zoom=${zoom}` +
-    `&size=${SIZE_W}x${SIZE_H}&scale=1` +
+    // size <= 640 : sinon Google rogne l'image et décale les épingles.
+    `&size=${SIZE_W}x${SIZE_H}&scale=2` +
     `&maptype=roadmap&language=fr` +
     `&style=${encodeURIComponent('feature:poi|visibility:off')}` +
     `&style=${encodeURIComponent('feature:transit|visibility:off')}` +
@@ -129,7 +138,7 @@ function buildMapUrl(
 
 export default function MapActivityView({ activity, color, onComplete, memoMode = false }: Props) {
   const cfg = MAP_REGIONS[activity.mapKey] ?? MAP_REGIONS.france;
-  const center = { lat: cfg.latitude, lng: cfg.longitude };
+  const [center, setCenter] = useState({ lat: cfg.latitude, lng: cfg.longitude });
   const correctCoords = ZONE_COORDS[activity.correctId];
 
   const [zoomExtra, setZoomExtra] = useState(0);
@@ -137,6 +146,11 @@ export default function MapActivityView({ activity, color, onComplete, memoMode 
   const [revealed, setRevealed] = useState(false);
   const [hitZoneId, setHitZoneId] = useState<string | null>(null);
   const [imgLoading, setImgLoading] = useState(true);
+  // Glisser-déplacer : translation visuelle immédiate + recentrage au relâcher
+  const [drag, setDrag] = useState({ x: 0, y: 0 });
+  const dragStart = useRef<{ x: number; y: number } | null>(null);
+  const dragPos = useRef({ x: 0, y: 0 });
+  const dragRaf = useRef<number | null>(null);
   const fadeAnim = useRef(new Animated.Value(0)).current;
 
   const zoom = cfg.baseZoom + zoomExtra;
@@ -153,6 +167,9 @@ export default function MapActivityView({ activity, color, onComplete, memoMode 
     setRevealed(false);
     setHitZoneId(null);
     setZoomExtra(0);
+    setDrag({ x: 0, y: 0 });
+    dragStart.current = null;
+    setCenter({ lat: cfg.latitude, lng: cfg.longitude });
     Animated.timing(fadeAnim, { toValue: 1, duration: 350, useNativeDriver: true }).start();
   }, [activity.id]);
 
@@ -161,16 +178,72 @@ export default function MapActivityView({ activity, color, onComplete, memoMode 
     setImgLoading(true);
   }, [zoom, revealed]);
 
-  function handleTouchEnd(e: { nativeEvent: { locationX: number; locationY: number } }) {
-    if (revealed) return;
-    const { locationX, locationY } = e.nativeEvent;
-    if (
-      locationX < 0 || locationY < 0 ||
-      locationX > CONTAINER_W || locationY > CONTAINER_H
-    ) {
+  function touchCount(e: { nativeEvent: { touches?: unknown[] } }): number {
+    return e.nativeEvent.touches?.length ?? 1;
+  }
+
+  function handleTouchStart(e: {
+    nativeEvent: { locationX: number; locationY: number; touches?: unknown[] };
+  }) {
+    if (revealed || touchCount(e) !== 1) {
+      dragStart.current = null;
       return;
     }
-    setPin(pointToLatLng(locationX, locationY, bounds));
+    dragStart.current = { x: e.nativeEvent.locationX, y: e.nativeEvent.locationY };
+  }
+
+  function handleTouchMove(e: {
+    nativeEvent: { locationX: number; locationY: number; touches?: unknown[] };
+  }) {
+    if (!dragStart.current || revealed || touchCount(e) !== 1) return;
+    // Batché à 1 rendu / frame (fluidité)
+    dragPos.current = {
+      x: e.nativeEvent.locationX - dragStart.current.x,
+      y: e.nativeEvent.locationY - dragStart.current.y,
+    };
+    if (dragRaf.current === null) {
+      dragRaf.current = requestAnimationFrame(() => {
+        dragRaf.current = null;
+        setDrag({ ...dragPos.current });
+      });
+    }
+  }
+
+  function handleTouchEnd(e: { nativeEvent: { locationX: number; locationY: number } }) {
+    if (revealed) return;
+    if (dragRaf.current !== null) {
+      cancelAnimationFrame(dragRaf.current);
+      dragRaf.current = null;
+    }
+    const start = dragStart.current;
+    dragStart.current = null;
+    if (!start) return;
+
+    const dx = e.nativeEvent.locationX - start.x;
+    const dy = e.nativeEvent.locationY - start.y;
+
+    // Tap quasi immobile → poser l'épingle
+    if (Math.abs(dx) < 8 && Math.abs(dy) < 8) {
+      const { locationX, locationY } = e.nativeEvent;
+      if (locationX < 0 || locationY < 0 || locationX > CONTAINER_W || locationY > CONTAINER_H) {
+        return;
+      }
+      // Tenir compte de la translation en cours pour viser juste
+      setPin(pointToLatLng(locationX - drag.x, locationY - drag.y, bounds));
+      return;
+    }
+
+    // Glisser → recentrer la carte (logique "on attrape la carte" :
+    // le contenu suit le doigt, le centre bouge en sens inverse)
+    const dLng = (dx / CONTAINER_W) * (bounds.east - bounds.west);
+    const yN = latToMerc(bounds.north);
+    const yS = latToMerc(bounds.south);
+    const newLat = mercToLat(latToMerc(center.lat) + (dy / CONTAINER_H) * (yN - yS));
+    let newLng = center.lng - dLng;
+    if (newLng > 180) newLng -= 360;
+    if (newLng < -180) newLng += 360;
+    setDrag({ x: 0, y: 0 });
+    setCenter({ lat: Math.max(-85, Math.min(85, newLat)), lng: newLng });
   }
 
   function handleValidate() {
@@ -213,19 +286,26 @@ export default function MapActivityView({ activity, color, onComplete, memoMode 
         <Text style={styles.question}>{activity.question}</Text>
         {!revealed && (
           <Text style={styles.hint}>
-            {pin ? 'Épingle posée · Valide ou repositionne' : 'Zoome avec + si besoin · Touche la carte pour placer ton épingle'}
+            {pin ? 'Épingle posée · Valide ou repositionne' : 'Glisse pour déplacer · + pour zoomer · Touche pour l\u2019épingle'}
           </Text>
         )}
 
         {/* Conteneur carte */}
         <View style={styles.mapContainer}>
-          <View onTouchEnd={handleTouchEnd as any}>
-            <Image
-              source={{ uri: revealed ? revealedMapUrl : mapUrl }}
-              style={{ width: CONTAINER_W, height: CONTAINER_H }}
-              resizeMode="stretch"
-              onLoadEnd={() => setImgLoading(false)}
-            />
+          <View
+            onTouchStart={handleTouchStart}
+            onTouchMove={handleTouchMove}
+            onTouchEnd={handleTouchEnd}
+          >
+            <View style={{ transform: [{ translateX: drag.x }, { translateY: drag.y }] }}>
+              <Image
+                source={{ uri: revealed ? revealedMapUrl : mapUrl }}
+                style={{ width: CONTAINER_W, height: CONTAINER_H }}
+                resizeMode="stretch"
+                onLoadEnd={() => setImgLoading(false)}
+                onError={() => setImgLoading(false)}
+              />
+            </View>
           </View>
 
           {imgLoading && (
@@ -234,9 +314,9 @@ export default function MapActivityView({ activity, color, onComplete, memoMode 
             </View>
           )}
 
-          {/* Épingle utilisateur */}
+          {/* Épingle utilisateur (suit le glisser) */}
           <Svg
-            style={StyleSheet.absoluteFill}
+            style={[StyleSheet.absoluteFill, { transform: [{ translateX: drag.x }, { translateY: drag.y }] }]}
             width={CONTAINER_W}
             height={CONTAINER_H}
             pointerEvents="none"
@@ -267,7 +347,7 @@ export default function MapActivityView({ activity, color, onComplete, memoMode 
           {!pin && !revealed && !imgLoading && (
             <View style={styles.mapHint} pointerEvents="none">
               <View style={styles.mapHintBadge}>
-                <Text style={styles.mapHintText}>Touche la carte pour placer ton épingle</Text>
+                <Text style={styles.mapHintText}>Glisse · zoome · touche</Text>
               </View>
             </View>
           )}
@@ -290,12 +370,26 @@ export default function MapActivityView({ activity, color, onComplete, memoMode 
             </Pressable>
             <Pressable
               style={styles.zoomBtn}
-              onPress={() => { setZoomExtra(0); }}
+              onPress={() => { setZoomExtra(0); setDrag({ x: 0, y: 0 }); setCenter({ lat: cfg.latitude, lng: cfg.longitude }); }}
             >
               <Text style={styles.zoomBtnText}>⊙</Text>
             </Pressable>
           </View>
         </View>
+
+        {/* Zones candidates : on sait quoi chercher, sans révéler où c'est */}
+        {!revealed && activity.zones.length > 0 && (
+          <View style={styles.zoneLegend}>
+            <Text style={styles.zoneLegendTitle}>Zones possibles</Text>
+            <View style={styles.zoneChips}>
+              {activity.zones.map((zone) => (
+                <View key={zone.id} style={styles.zoneChip}>
+                  <Text style={styles.zoneChipText}>{zone.label}</Text>
+                </View>
+              ))}
+            </View>
+          </View>
+        )}
 
         {/* Actions */}
         {pin && !revealed && (
@@ -358,6 +452,7 @@ const styles = StyleSheet.create({
     width: CONTAINER_W, height: CONTAINER_H,
     borderRadius: 16, overflow: 'hidden',
     borderWidth: 1.5, borderColor: '#E8D5DB', marginBottom: 14,
+    backgroundColor: '#EDE8E2',
     shadowColor: '#000', shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.12, shadowRadius: 8, elevation: 4,
     alignSelf: 'center',
@@ -387,6 +482,17 @@ const styles = StyleSheet.create({
   zoomBtnDisabled: { opacity: 0.4 },
   zoomBtnText: { fontSize: 18, color: '#8B0030', fontWeight: '700', lineHeight: 20 },
   actions: { flexDirection: 'row', gap: 10, marginBottom: 12 },
+  zoneLegend: { marginBottom: 14 },
+  zoneLegendTitle: {
+    fontFamily: Fonts.bodySemi, fontSize: 11, color: '#9E8A8F',
+    textTransform: 'uppercase', letterSpacing: 1, marginBottom: 7,
+  },
+  zoneChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  zoneChip: {
+    backgroundColor: '#fff', borderWidth: 1, borderColor: '#E8D5DB',
+    borderRadius: 999, paddingHorizontal: 11, paddingVertical: 5,
+  },
+  zoneChipText: { fontFamily: Fonts.bodySemi, fontSize: 12, color: '#1A0008' },
   resetBtn: {
     flex: 1, borderRadius: 12, paddingVertical: 13, alignItems: 'center',
     backgroundColor: '#fff', borderWidth: 1.5, borderColor: '#E8D5DB',

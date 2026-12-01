@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import {
+  ActivityIndicator,
   Animated,
   Pressable,
   ScrollView,
@@ -11,32 +12,25 @@ import { useRouter, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { useUserStore } from '@/store/useUserStore';
-import { LESSONS, type Lesson } from '@/data/lessons';
-import { getRandomFact, type WineFact } from '@/data/wineFacts';
-import { courseActivityCount } from '@/data/courses';
 import Avatar from '@/components/Avatar';
-import ChangeLessonSheet from '@/components/ChangeLessonSheet';
-import { BookIcon, CrownIcon, GlassIcon, GraduationIcon } from '@/components/UiIcons';
-import { daysLeft, formatEventDate, getActiveEvents } from '@/data/events';
+import Mascot from '@/components/Mascot';
+import Composer from '@/components/social/Composer';
+import FeedPostCard from '@/components/social/FeedPostCard';
 import {
-  scheduleDropsReminder, scheduleStreakDanger,
+  BookIcon, BottleIcon, CameraIcon, ChartIcon, ChatIcon, CrownIcon,
+  GlassIcon, HeartIcon, PenIcon,
+} from '@/components/UiIcons';
+import { daysLeft, getActiveEvents } from '@/data/events';
+import { fetchFeed, type FeedPost } from '@/lib/feedService';
+import { fetchFriends, type Friend } from '@/lib/friendsService';
+import {
+  scheduleDropsReminder, scheduleStreakDanger, scheduleSubscriptionEnding,
+  mergePrefs,
 } from '@/lib/notifications';
+import { getLevelInfo } from '@/lib/levels';
+import { getPremiumExpiry } from '@/lib/revenuecat';
+import { supabase } from '@/lib/supabase';
 import { Fonts } from '@/constants/fonts';
-
-const LEVEL_THRESHOLDS = [
-  { level: 'debutant',  label: 'Débutant',  min: 0,    max: 500  },
-  { level: 'amateur',   label: 'Amateur',   min: 500,  max: 1500 },
-  { level: 'passionne', label: 'Passionné', min: 1500, max: 3500 },
-  { level: 'expert',    label: 'Expert',    min: 3500, max: 7000 },
-];
-
-function getLevelInfo(xp: number) {
-  const idx = [...LEVEL_THRESHOLDS].reverse().findIndex((l) => xp >= l.min);
-  const current = [...LEVEL_THRESHOLDS].reverse()[idx] ?? LEVEL_THRESHOLDS[0];
-  const next = LEVEL_THRESHOLDS[LEVEL_THRESHOLDS.indexOf(current) + 1];
-  const progress = next ? (xp - current.min) / (next.min - current.min) : 1;
-  return { current, next, progress: Math.min(Math.max(progress, 0), 1) };
-}
 
 function DropIcon({ size = 20, color = '#8B0030' }: { size?: number; color?: string }) {
   return (
@@ -49,54 +43,27 @@ function DropIcon({ size = 20, color = '#8B0030' }: { size?: number; color?: str
   );
 }
 
-function Stars({ count, size = 16 }: { count: number; size?: number }) {
-  return (
-    <Text style={{ fontSize: size, letterSpacing: 1, color: '#C0A060' }}>
-      {'★'.repeat(count)}{'☆'.repeat(Math.max(0, 5 - count))}
-    </Text>
-  );
-}
+type FeedFilter = 'all' | 'friends' | 'photos' | 'badges';
+
+const FILTERS: { id: FeedFilter; label: string }[] = [
+  { id: 'all', label: 'Tout' },
+  { id: 'friends', label: 'Amis' },
+  { id: 'photos', label: 'Photos' },
+  { id: 'badges', label: 'Badges' },
+];
+
+// ── Accueil façon fil : impulse scan, événement discret, raccourcis, feed ────
 
 export default function HomeScreen() {
   const router = useRouter();
   const profile = useUserStore((s) => s.profile);
+  const highlightPostId = useUserStore((s) => s.highlightPostId);
   const insets = useSafeAreaInsets();
 
   const xp = profile?.xp ?? 0;
   const drops = profile?.drops ?? 0;
-  const { current: levelInfo, next: nextLevel, progress } = getLevelInfo(xp);
-
-  const activeLesson: Lesson | undefined = profile?.currentLessonId
-    ? LESSONS.find((l) => l.id === profile.currentLessonId)
-    : undefined;
-
-  const lessonDone = activeLesson
-    ? (profile?.lessonsCompleted ?? []).includes(activeLesson.id)
-    : false;
-  const examBadge = activeLesson ? profile?.examBadges?.[activeLesson.id] : undefined;
-  const examsPassed = Object.values(profile?.examBadges ?? {}).filter(b => b.passed).length;
-  const lessonCount = profile?.lessonsCompleted?.length ?? 0;
+  const { current: levelInfo, progress } = getLevelInfo(xp);
   const isPremium = profile?.isPremium ?? false;
-  const lessonProgress = activeLesson ? profile?.lessonProgress?.[activeLesson.id] : undefined;
-  const totalActs = activeLesson ? courseActivityCount(activeLesson.id) : 10;
-  const lessonPct = lessonDone
-    ? 100
-    : lessonProgress
-      ? Math.min(100, Math.round((lessonProgress.step / totalActs) * 100))
-      : 0;
-
-  const [fact, setFact] = useState<WineFact>(() => getRandomFact());
-  const factFade = useRef(new Animated.Value(1)).current;
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      Animated.timing(factFade, { toValue: 0, duration: 400, useNativeDriver: true }).start(() => {
-        setFact((prev) => getRandomFact(prev.id));
-        Animated.timing(factFade, { toValue: 1, duration: 400, useNativeDriver: true }).start();
-      });
-    }, 15000);
-    return () => clearInterval(interval);
-  }, []);
 
   const xpAnim = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -104,8 +71,24 @@ export default function HomeScreen() {
   }, [progress]);
   const xpBarWidth = xpAnim.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] });
 
-  const [sheetVisible, setSheetVisible] = useState(false);
   const [expandedEventId, setExpandedEventId] = useState<string | null>(null);
+  const [filter, setFilter] = useState<FeedFilter>('all');
+
+  // Feed
+  const [posts, setPosts] = useState<FeedPost[]>([]);
+  const [feedLoading, setFeedLoading] = useState(true);
+  const [friends, setFriends] = useState<Friend[]>([]);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+
+  async function loadFeed() {
+    try {
+      setPosts(await fetchFeed());
+    } catch (err) {
+      console.error('loadFeed:', err);
+    } finally {
+      setFeedLoading(false);
+    }
+  }
 
   // Timer discret d'expiration des gouttes (rafraîchi chaque minute)
   const [, setTick] = useState(0);
@@ -114,9 +97,13 @@ export default function HomeScreen() {
     return () => clearInterval(t);
   }, []);
 
-  // Rappels locaux : gouttes -3h + série en danger (20h)
+  // Rappels locaux : gouttes -3h + série en danger (20h) + fin d'abo annuel
   useFocusEffect(
     useCallback(() => {
+      loadFeed();
+      if (profile?.id) {
+        fetchFriends(profile.id).then(setFriends).catch(() => {});
+      }
       const last = profile?.lastActivityDate ?? null;
       if (last && (profile?.drops ?? 0) > 0) {
         const [y, m, d] = last.split('-').map(Number);
@@ -127,11 +114,38 @@ export default function HomeScreen() {
       const now = new Date();
       const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       void scheduleStreakDanger(last === todayStr, profile?.streak ?? 0);
+      if (profile?.isPremium && profile?.id) {
+        const myId = profile.id;
+        void (async () => {
+          try {
+            const exp = await getPremiumExpiry();
+            if (!exp?.isAnnual) return;
+            const { data } = await supabase
+              .from('profiles')
+              .select('notif_prefs')
+              .eq('id', myId)
+              .maybeSingle();
+            await scheduleSubscriptionEnding(
+              exp.expires,
+              mergePrefs(data?.notif_prefs).subscription_ending
+            );
+          } catch (_) {}
+        })();
+      }
     }, [profile?.lastActivityDate, profile?.drops, profile?.streak])
   );
 
-  // Les gouttes expirent si plus d'activité pendant 2 jours pleins :
-  // échéance = (dernière activité + 2 jours) à minuit
+  // Deep link notification : mettre en avant le post visé (1 fois)
+  useEffect(() => {
+    if (highlightPostId && posts.some((p) => p.id === highlightPostId)) {
+      setHighlightedId(highlightPostId);
+      useUserStore.getState().setHighlightPostId(null);
+      const t = setTimeout(() => setHighlightedId(null), 8000);
+      return () => clearTimeout(t);
+    }
+  }, [highlightPostId, posts]);
+
+  // Les gouttes expirent si plus d'activité pendant 2 jours pleins
   const lastActivity = profile?.lastActivityDate ?? null;
   let dropTimer: string | null = null;
   if (lastActivity && (profile?.drops ?? 0) > 0) {
@@ -146,348 +160,173 @@ export default function HomeScreen() {
     }
   }
 
+  const goProfileView = (view: string) =>
+    router.push({ pathname: '/(tabs)/profile', params: { view } } as any);
+
+  const myId = profile?.id ?? '';
+  const filteredPosts = posts.filter((p) => {
+    if (filter === 'friends') return p.user_id !== myId;
+    if (filter === 'photos') return typeof p.metadata?.photo_url === 'string' && p.metadata.photo_url.length > 0;
+    if (filter === 'badges') return p.type !== 'manual';
+    return true;
+  });
+
+  const shortcuts: {
+    icon: React.ReactNode; label: string; onPress: () => void;
+  }[] = [
+    { icon: <BookIcon size={22} />, label: 'Leçons', onPress: () => router.push('/(tabs)/lecons' as any) },
+    { icon: <PenIcon size={22} />, label: 'Mémos', onPress: () => router.push('/(tabs)/memo' as any) },
+    { icon: <BottleIcon size={22} />, label: 'Cave', onPress: () => goProfileView('cave') },
+    { icon: <HeartIcon size={22} />, label: 'Amis', onPress: () => goProfileView('amis') },
+    { icon: <GlassIcon size={22} />, label: 'Déguster', onPress: () => router.push('/tasting/libre' as any) },
+    { icon: <ChartIcon size={22} />, label: 'Stats', onPress: () => goProfileView('stats') },
+  ];
+
   return (
-    <>
-      <ScrollView
-        style={styles.container}
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={[styles.topBar, { paddingTop: insets.top + 12 }]}>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}
+    >
+      <View style={[styles.topBar, { paddingTop: insets.top + 12 }]}>
+        <Pressable onPress={() => router.push('/(tabs)/profile' as any)}>
           <Avatar size={44} />
-          <View style={styles.topBarCenter}>
-            <Text style={styles.greeting}>Bonjour</Text>
-            <Text style={styles.username} numberOfLines={1}>@{profile?.username ?? '...'}</Text>
-          </View>
-          <Pressable style={styles.searchIconBtn} onPress={() => router.push('/search' as any)} hitSlop={6}>
-            <Text style={styles.searchIconBtnText}>⌕</Text>
-          </Pressable>
-          <View style={styles.streakBadge}>
-            <View style={styles.streakRow}>
-              <DropIcon size={18} color="#8B0030" />
-              <Text style={styles.streakCount}>{drops}</Text>
-            </View>
-            {!!dropTimer && <Text style={styles.dropTimer}>{dropTimer}</Text>}
-          </View>
+        </Pressable>
+        <View style={styles.topBarCenter}>
+          <Text style={styles.greeting}>Bonjour</Text>
+          <Text style={styles.username} numberOfLines={1}>@{profile?.username ?? '...'}</Text>
         </View>
-
-        <View style={styles.xpSlim}>
-          <Text style={styles.xpSlimLabel}>{levelInfo.label}</Text>
-          <View style={styles.xpSlimTrack}>
-            <Animated.View style={[styles.xpSlimFill, { width: xpBarWidth }]} />
-          </View>
-          <Text style={styles.xpSlimXp}>{xp} XP</Text>
-        </View>
-
         {!isPremium && (
-          <Pressable style={styles.premiumSlim} onPress={() => router.push('/premium' as any)}>
-            <CrownIcon size={16} color="#C0A060" />
-            <Text style={styles.premiumSlimText}>Grapely Premium</Text>
-            <Text style={styles.premiumSlimArrow}>→</Text>
+          <Pressable style={styles.crownBtn} onPress={() => router.push('/premium' as any)} hitSlop={6}>
+            <CrownIcon size={18} color="#C0A060" />
           </Pressable>
         )}
+        <Pressable style={styles.searchIconBtn} onPress={() => router.push('/search' as any)} hitSlop={6}>
+          <Text style={styles.searchIconBtnText}>⌕</Text>
+        </Pressable>
+        <View style={styles.streakBadge}>
+          <View style={styles.streakRow}>
+            <DropIcon size={18} color="#8B0030" />
+            <Text style={styles.streakCount}>{drops}</Text>
+          </View>
+          {!!dropTimer && <Text style={styles.dropTimer}>{dropTimer}</Text>}
+        </View>
+      </View>
 
-        {/* ── Événement en avant (compact, dépliable) ── */}
+      <View style={styles.xpSlim}>
+        <Text style={styles.xpSlimLabel}>{levelInfo.label}</Text>
+        <View style={styles.xpSlimTrack}>
+          <Animated.View style={[styles.xpSlimFill, { width: xpBarWidth }]} />
+        </View>
+        <Text style={styles.xpSlimXp}>{xp} XP</Text>
+      </View>
+
+      {/* ── Scan + Événement : chips inline ── */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.chipRow}
+      >
+        <Pressable style={styles.scanChip} onPress={() => router.push('/(tabs)/scan' as any)}>
+          <CameraIcon size={16} color="#fff" />
+          <Text style={styles.scanChipText}>Scanner</Text>
+        </Pressable>
         {getActiveEvents().map((event) => {
           const done = (profile?.lessonsCompleted ?? []).includes(event.courseId);
-          const expanded = expandedEventId === event.id;
           const left = daysLeft(event);
           return (
-            <View key={event.id} style={styles.eventCard}>
-              {/* Ligne compacte : emoji + titre */}
-              <Pressable
-                style={styles.eventCompact}
-                onPress={() => setExpandedEventId(expanded ? null : event.id)}
-              >
-                <Text style={styles.eventEmoji}>{event.emoji}</Text>
-                <Text style={styles.eventCompactTitle} numberOfLines={1}>{event.title}</Text>
-                {done && <Text style={styles.eventDoneTick}>✓</Text>}
-                <Text style={[styles.eventChevron, expanded && styles.eventChevronOpen]}>›</Text>
-              </Pressable>
-
-              {/* Détail déplié */}
-              {expanded && (
-                <View style={styles.eventDetail}>
-                  <View style={styles.eventPill}>
-                    <Text style={styles.eventPillText}>
-                      {`Événement · jusqu'au ${formatEventDate(event.availableUntil)}`}
-                    </Text>
-                  </View>
-                  <Text style={styles.eventSub}>{event.subtitle}</Text>
-                  <Text style={styles.eventCountdown}>
-                    {left <= 1 ? 'Dernier jour !' : `Plus que ${left} jours`}
-                  </Text>
-                  <Pressable
-                    style={styles.eventCtaBtn}
-                    onPress={() => router.push(`/lesson/${event.courseId}` as any)}
-                  >
-                    <Text style={styles.eventCtaBtnText}>
-                      {done ? 'Rejouer la leçon' : 'Commencer →'}
-                    </Text>
-                  </Pressable>
-                </View>
-              )}
-
-            </View>
+            <Pressable
+              key={event.id}
+              style={styles.eventChip}
+              onPress={() => router.push(`/lesson/${event.courseId}` as any)}
+            >
+              <Text style={styles.eventChipEmoji}>{event.emoji}</Text>
+              <Text style={styles.eventChipText} numberOfLines={1}>
+                {event.title} · {left <= 1 ? "Dernier jour !" : `J-${left}`}
+              </Text>
+              {done && <Text style={styles.eventChipDone}>✓</Text>}
+            </Pressable>
           );
         })}
-
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Ton parcours</Text>
-          <Pressable onPress={() => setSheetVisible(true)}>
-            <Text style={styles.changeLessonLink}>Changer →</Text>
-          </Pressable>
-        </View>
-
-        {activeLesson ? (
-          <JourneyCard
-            lesson={activeLesson}
-            lessonDone={lessonDone}
-            lessonPct={lessonPct}
-            examBadge={examBadge}
-            isPremium={isPremium}
-            onPlay={() => router.push(`/lesson/${activeLesson.id}` as any)}
-            onReview={() => router.push(`/lesson/review/${activeLesson.id}` as any)}
-            onExam={() => router.push(`/exam/${activeLesson.id}` as any)}
-            onTasting={() => router.push(`/tasting/${activeLesson.id}` as any)}
-            onChange={() => setSheetVisible(true)}
-          />
-        ) : (
-          <Pressable
-            style={styles.emptyMission}
-            onPress={() => router.replace('/(onboarding)/pick-lesson')}
-          >
-            <Text style={styles.emptyMissionText}>Aucune leçon sélectionnée</Text>
-            <Text style={styles.emptyMissionCta}>Choisir une leçon →</Text>
-          </Pressable>
-        )}
-
-        <View style={styles.statsRow}>
-          <StatBox icon={<BookIcon size={22} />} label="Leçons" value={String(lessonCount)} />
-          <StatBox icon={<GraduationIcon size={22} />} label="Examens" value={String(examsPassed)} />
-          <StatBox icon={<DropIcon size={22} color="#8B0030" />} label="Gouttes" value={String(drops)} />
-        </View>
-
-        <Pressable style={styles.freeTastingCard} onPress={() => router.push('/tasting/libre' as any)}>
-          <View style={styles.freeTastingLeft}>
-            <GlassIcon size={26} />
-            <View style={styles.freeTastingText}>
-              <Text style={styles.freeTastingTitle}>Dégustation libre</Text>
-              <Text style={styles.freeTastingSub}>Aucune leçon requise · Goutte te conseille et te guide</Text>
-            </View>
-          </View>
-          <Text style={styles.freeTastingCta}>→</Text>
-        </Pressable>
-
-        <Animated.View style={[styles.factCard, { opacity: factFade }]}>
-          <View style={styles.factHeader}>
-            <DropIcon size={16} color="#8B0030" />
-            <Text style={styles.factLabel}>Le saviez-vous ?</Text>
-            <Text style={styles.factEmoji}>{fact.emoji}</Text>
-          </View>
-          <Text style={styles.factText}>{fact.fact}</Text>
-          <Pressable
-            style={styles.factNext}
-            onPress={() => {
-              Animated.timing(factFade, { toValue: 0, duration: 300, useNativeDriver: true }).start(() => {
-                setFact((prev) => getRandomFact(prev.id));
-                Animated.timing(factFade, { toValue: 1, duration: 300, useNativeDriver: true }).start();
-              });
-            }}
-          >
-            <Text style={styles.factNextText}>Un autre →</Text>
-          </Pressable>
-        </Animated.View>
-
-        <View style={{ height: 24 }} />
       </ScrollView>
 
-      <ChangeLessonSheet
-        visible={sheetVisible}
-        onClose={() => setSheetVisible(false)}
-      />
-    </>
-  );
-}
+      {/* ── Raccourcis ── */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.shortRow}
+      >
+        {shortcuts.map((s) => (
+          <Pressable key={s.label} style={styles.shortcut} onPress={s.onPress}>
+            <View style={styles.shortcutIcon}>{s.icon}</View>
+            <Text style={styles.shortcutLabel}>{s.label}</Text>
+          </Pressable>
+        ))}
+      </ScrollView>
 
-function JourneyCard({
-  lesson, lessonDone, lessonPct, examBadge, isPremium,
-  onPlay, onReview, onExam, onTasting, onChange,
-}: {
-  lesson: Lesson;
-  lessonDone: boolean;
-  lessonPct: number;
-  examBadge?: { stars: number; passed: boolean; date: string };
-  isPremium: boolean;
-  onPlay: () => void;
-  onReview: () => void;
-  onExam: () => void;
-  onTasting: () => void;
-  onChange: () => void;
-}) {
-  const hasTasting = lesson.bottleCount > 0;
-  const examDone = !!examBadge;
-  const next: 'lesson' | 'exam' | 'done' = !lessonDone ? 'lesson' : !examDone ? 'exam' : 'done';
+      {/* ── Filtres du fil ── */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.chipRow}
+      >
+        {FILTERS.map((f) => (
+          <Pressable
+            key={f.id}
+            style={[styles.chip, filter === f.id && styles.chipActive]}
+            onPress={() => setFilter(f.id)}
+          >
+            <Text style={[styles.chipText, filter === f.id && styles.chipTextActive]}>
+              {f.label}
+            </Text>
+          </Pressable>
+        ))}
+      </ScrollView>
 
-  return (
-    <View style={[styles.journeyCard, { borderColor: lesson.color }]}>
-      <View style={styles.journeyTop}>
-        <Text style={styles.journeyEmoji}>{lesson.emoji}</Text>
-        <View style={{ flex: 1 }}>
-          <Text style={[styles.journeyTitle, { color: lesson.color }]}>{lesson.title}</Text>
-          <Text style={styles.journeySub}>{lesson.subtitle}</Text>
-        </View>
-      </View>
-
-      <View style={styles.stepsRow}>
-        <Step
-          n={1}
-          label="Leçon"
-          state={lessonDone ? 'done' : lessonPct > 0 ? 'current' : 'todo'}
-          color={lesson.color}
-        />
-        <View style={styles.stepLine} />
-        {hasTasting && (
-          <>
-            <Step n={2} label="Déguster" state="todo" color={lesson.color} optional />
-            <View style={styles.stepLine} />
-          </>
+      {/* ── Fil ── */}
+      <View style={styles.feed}>
+        {profile?.id && (
+          <Composer
+            friends={friends}
+            myUsername={profile.username ?? ''}
+            onPublished={loadFeed}
+          />
         )}
-        <Step
-          n={hasTasting ? 3 : 2}
-          label="Examen"
-          state={examDone ? 'done' : next === 'exam' ? 'current' : 'todo'}
-          color={lesson.color}
-        />
+        {feedLoading ? (
+          <View style={styles.emptyState}>
+            <ActivityIndicator color="#8B0030" />
+          </View>
+        ) : filteredPosts.length === 0 ? (
+          <View style={styles.emptyState}>
+            <Mascot size={64} mood="happy" />
+            <Text style={styles.emptyText}>
+              {filter === 'all'
+                ? 'Ton fil est vide — partage quelque chose ou ajoute des amis ! 🍷'
+                : 'Rien ici pour le moment.'}
+            </Text>
+          </View>
+        ) : (
+          filteredPosts.map((p) => (
+            <FeedPostCard
+              key={p.id}
+              post={p}
+              myId={myId}
+              onChanged={loadFeed}
+              highlighted={highlightedId === p.id}
+              startExpanded={highlightedId === p.id}
+            />
+          ))
+        )}
       </View>
 
-      {next === 'lesson' && (
-        <>
-          <View style={styles.progressWrap}>
-            <View style={styles.progressTrack}>
-              <View style={[styles.progressFill, { width: `${lessonPct}%`, backgroundColor: lesson.color }]} />
-            </View>
-            <Text style={styles.progressLabel}>
-              {lessonPct > 0 ? `${lessonPct}% de la leçon` : `~${lesson.durationMin} min`}
-            </Text>
-          </View>
-          <Pressable style={[styles.primaryBtn, { backgroundColor: lesson.color }]} onPress={onPlay}>
-            <Text style={styles.primaryBtnText}>
-              {lessonPct > 0 ? 'Continuer la leçon →' : 'Commencer la leçon →'}
-            </Text>
-          </Pressable>
-        </>
-      )}
-
-      {next === 'exam' && (
-        <>
-          <View style={styles.statusNote}>
-            <Text style={styles.statusNoteTitle}>Leçon terminée</Text>
-            <Text style={styles.statusNoteSub}>
-              L'examen n'est pas encore passé. C'est lui qui valide le parcours et donne tes étoiles.
-            </Text>
-          </View>
-          <Pressable style={[styles.primaryBtn, { backgroundColor: lesson.color }]} onPress={onExam}>
-            <Text style={styles.primaryBtnText}>Passer l'examen →</Text>
-          </Pressable>
-          <View style={styles.secondaryRow}>
-            <Pressable style={styles.secondaryBtn} onPress={onReview}>
-              <Text style={styles.secondaryBtnText}>Réviser</Text>
-            </Pressable>
-            <Pressable style={styles.secondaryBtn} onPress={onPlay}>
-              <Text style={styles.secondaryBtnText}>Rejouer</Text>
-            </Pressable>
-          </View>
-        </>
-      )}
-
-      {next === 'done' && examBadge && (
-        <>
-          <View style={styles.examResult}>
-            <Text style={styles.examResultLabel}>
-              {examBadge.passed ? 'Examen validé' : 'Examen passé'}
-            </Text>
-            <Stars count={examBadge.stars} size={22} />
-            <Text style={styles.examResultSub}>
-              {examBadge.stars} étoile{examBadge.stars > 1 ? 's' : ''}
-              {examBadge.passed ? ' · Badge obtenu' : ' · Tu peux retenter'}
-            </Text>
-          </View>
-          <View style={styles.secondaryRow}>
-            <Pressable style={[styles.secondaryBtn, { flex: 1.2 }]} onPress={onExam}>
-              <Text style={styles.secondaryBtnText}>Repasser</Text>
-            </Pressable>
-            <Pressable style={styles.secondaryBtn} onPress={onReview}>
-              <Text style={styles.secondaryBtnText}>Réviser</Text>
-            </Pressable>
-            <Pressable style={styles.secondaryBtn} onPress={onPlay}>
-              <Text style={styles.secondaryBtnText}>Rejouer</Text>
-            </Pressable>
-          </View>
-        </>
-      )}
-
-      {hasTasting && (
-        <Pressable style={styles.tastingRow} onPress={onTasting}>
-          <GlassIcon size={22} />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.tastingRowTitle}>Dégustation guidée</Text>
-            <Text style={styles.tastingRowSub}>
-              {lesson.bottleCount} bouteille{lesson.bottleCount > 1 ? 's' : ''} · optionnel
-              {!isPremium ? ' · 1 essai gratuit' : ''}
-            </Text>
-          </View>
-          <Text style={[styles.tastingRowCta, { color: lesson.color }]}>Ouvrir →</Text>
-        </Pressable>
-      )}
-
-      <Pressable onPress={onChange} style={styles.changeLessonBtn}>
-        <Text style={styles.changeLessonBtnText}>Choisir une autre leçon →</Text>
-      </Pressable>
-    </View>
-  );
-}
-
-function Step({
-  n, label, state, color, optional,
-}: {
-  n: number; label: string; state: 'todo' | 'current' | 'done'; color: string; optional?: boolean;
-}) {
-  const bg = state === 'done' ? '#2E7D32' : state === 'current' ? color : '#E8D5DB';
-  const text = state === 'todo' ? '#9E8A8F' : color;
-  return (
-    <View style={styles.stepItem}>
-      <View style={[styles.stepDot, { backgroundColor: bg }]}>
-        <Text style={styles.stepDotText}>{state === 'done' ? '✓' : n}</Text>
-      </View>
-      <Text style={[styles.stepLabel, { color: state === 'todo' ? '#9E8A8F' : text }]}>
-        {label}{optional ? '*' : ''}
-      </Text>
-    </View>
-  );
-}
-
-function StatBox({
-  emoji, icon, label, value,
-}: {
-  emoji?: string; icon?: React.ReactNode; label: string; value: string;
-}) {
-  return (
-    <View style={styles.statBox}>
-      {icon ?? <Text style={styles.statEmoji}>{emoji}</Text>}
-      <Text style={styles.statValue}>{value}</Text>
-      <Text style={styles.statLabel}>{label}</Text>
-    </View>
+      <View style={{ height: 110 }} />
+    </ScrollView>
   );
 }
 
 const COLORS = {
-  bg: '#FBF7F4',
-  wine: '#8B0030',
-  text: '#1A0008',
-  muted: '#9E8A8F',
-  border: '#E8D5DB',
-  white: '#FFFFFF',
+  bg: '#FBF7F4', wine: '#8B0030', text: '#1A0008',
+  muted: '#9E8A8F', border: '#E8D5DB', white: '#FFFFFF',
 };
 
 const styles = StyleSheet.create({
@@ -496,36 +335,32 @@ const styles = StyleSheet.create({
 
   topBar: {
     flexDirection: 'row', alignItems: 'center', gap: 10,
-    paddingHorizontal: 20, marginBottom: 16,
+    paddingHorizontal: 20, marginBottom: 14,
   },
   topBarCenter: { flex: 1 },
   greeting: { fontFamily: Fonts.body, fontSize: 12, color: COLORS.muted },
   username: { fontFamily: Fonts.display, fontSize: 22, color: COLORS.text },
-  streakBadge: {
-    alignItems: 'center', backgroundColor: '#FBF0F3',
-    paddingHorizontal: 10, paddingVertical: 6, borderRadius: 20, gap: 1,
-    borderWidth: 1, borderColor: COLORS.border,
-  },
-  streakRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  dropTimer: { fontFamily: Fonts.body, fontSize: 9, color: COLORS.muted },
-  streakCount: { fontFamily: Fonts.bodyBold, fontSize: 15, color: COLORS.wine },
   searchIconBtn: {
     width: 38, height: 38, borderRadius: 19, backgroundColor: '#fff',
     borderWidth: 1.5, borderColor: COLORS.border,
     alignItems: 'center', justifyContent: 'center',
   },
   searchIconBtnText: { fontSize: 19, color: COLORS.wine, lineHeight: 22 },
-
-  premiumSlim: {
-    marginHorizontal: 20, marginBottom: 12, backgroundColor: '#1A0008',
-    borderRadius: 12, paddingHorizontal: 14, paddingVertical: 9,
-    flexDirection: 'row', alignItems: 'center', gap: 8,
+  crownBtn: {
+    width: 38, height: 38, borderRadius: 19, backgroundColor: '#1A0008',
+    alignItems: 'center', justifyContent: 'center',
   },
-  premiumSlimText: { flex: 1, fontFamily: Fonts.bodyBold, fontSize: 13, color: '#F5E6C8' },
-  premiumSlimArrow: { fontFamily: Fonts.bodyBold, fontSize: 14, color: '#C0A060' },
+  streakBadge: {
+    alignItems: 'center', backgroundColor: '#FBF0F3',
+    paddingHorizontal: 10, paddingVertical: 6, borderRadius: 20, gap: 1,
+    borderWidth: 1, borderColor: COLORS.border,
+  },
+  streakRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  streakCount: { fontFamily: Fonts.bodyBold, fontSize: 15, color: COLORS.wine },
+  dropTimer: { fontFamily: Fonts.body, fontSize: 9, color: COLORS.muted },
 
   xpSlim: {
-    marginHorizontal: 20, marginBottom: 16,
+    marginHorizontal: 20, marginBottom: 12,
     flexDirection: 'row', alignItems: 'center', gap: 10,
   },
   xpSlimLabel: { fontFamily: Fonts.bodyBold, fontSize: 13, color: COLORS.text },
@@ -533,178 +368,47 @@ const styles = StyleSheet.create({
   xpSlimFill: { height: '100%', backgroundColor: COLORS.wine, borderRadius: 3 },
   xpSlimXp: { fontFamily: Fonts.bodySemi, fontSize: 12, color: COLORS.wine },
 
-  premiumBanner: {
-    marginHorizontal: 20, marginBottom: 16, backgroundColor: '#1A0008',
-    borderRadius: 16, padding: 14, flexDirection: 'row', alignItems: 'center',
-    justifyContent: 'space-between',
+  shortRow: { paddingHorizontal: 20, gap: 10, marginBottom: 14 },
+  shortcut: { alignItems: 'center', gap: 6, width: 64 },
+  shortcutIcon: {
+    width: 52, height: 52, borderRadius: 26, backgroundColor: '#fff',
+    borderWidth: 1, borderColor: COLORS.border,
+    alignItems: 'center', justifyContent: 'center',
   },
-  premiumLeft: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
-  premiumEmoji: { fontSize: 22 },
-  premiumTitle: { fontFamily: Fonts.bodyBold, fontSize: 13, color: '#F5E6C8' },
-  premiumSub: { fontFamily: Fonts.body, fontSize: 11, color: '#A89070', marginTop: 2 },
-  premiumCta: { backgroundColor: '#C0A060', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20 },
-  eventCard: {
-    marginHorizontal: 20, backgroundColor: '#fff', borderRadius: 18,
-    padding: 14, gap: 10, marginBottom: 20,
-    borderWidth: 1.5, borderColor: '#E65100',
-    shadowColor: '#E65100', shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.18, shadowRadius: 8, elevation: 3,
+  shortcutLabel: { fontFamily: Fonts.bodySemi, fontSize: 11, color: COLORS.text },
+
+  chipRow: { paddingHorizontal: 20, gap: 8, marginBottom: 12 },
+  scanChip: {
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    backgroundColor: '#8B0030', borderRadius: 20,
+    paddingHorizontal: 14, paddingVertical: 8,
   },
-  eventCompact: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  eventEmoji: { fontSize: 26 },
-  eventCompactTitle: { flex: 1, fontFamily: Fonts.display, fontSize: 16, color: '#1A0008' },
-  eventDoneTick: {
-    fontFamily: Fonts.bodyBold, fontSize: 12, color: '#1A0008',
-    backgroundColor: '#2E7D32', borderRadius: 10, paddingHorizontal: 7, paddingVertical: 2,
+  scanChipText: { fontFamily: Fonts.bodySemi, fontSize: 13, color: '#fff' },
+  eventChip: {
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    backgroundColor: '#FFF3E0', borderRadius: 20,
+    paddingHorizontal: 12, paddingVertical: 8,
+    borderWidth: 1, borderColor: '#E65100',
+  },
+  eventChipEmoji: { fontSize: 14 },
+  eventChipText: { fontFamily: Fonts.bodySemi, fontSize: 12, color: '#E65100', maxWidth: 200 },
+  eventChipDone: {
+    fontFamily: Fonts.bodyBold, fontSize: 10, color: '#fff',
+    backgroundColor: '#2E7D32', borderRadius: 8, paddingHorizontal: 5, paddingVertical: 1,
     overflow: 'hidden',
   },
-  eventChevron: { fontFamily: Fonts.bodyBold, fontSize: 22, color: '#E65100' },
-  eventChevronOpen: { transform: [{ rotate: '90deg' }] },
-  eventDetail: { gap: 8, borderTopWidth: 1, borderTopColor: 'rgba(230,81,0,0.35)', paddingTop: 10 },
-  eventPill: {
-    alignSelf: 'flex-start', backgroundColor: '#E65100',
-    borderRadius: 20, paddingHorizontal: 10, paddingVertical: 3,
+  chip: {
+    borderRadius: 20, paddingHorizontal: 16, paddingVertical: 8,
+    backgroundColor: '#fff', borderWidth: 1, borderColor: COLORS.border,
   },
-  eventPillText: { fontFamily: Fonts.bodyBold, fontSize: 10, color: '#fff', letterSpacing: 0.4 },
-  eventSub: { fontFamily: Fonts.body, fontSize: 12, color: COLORS.muted, lineHeight: 17 },
-  eventCountdown: { fontFamily: Fonts.bodyBold, fontSize: 13, color: '#E65100' },
-  eventCtaBtn: {
-    backgroundColor: '#E65100', borderRadius: 12, paddingVertical: 12, alignItems: 'center',
-  },
-  eventCtaBtnText: { fontFamily: Fonts.bodyBold, fontSize: 14, color: '#fff' },
-  searchEntry: {
-    marginHorizontal: 20, backgroundColor: '#fff', borderRadius: 14,
-    borderWidth: 1.5, borderColor: '#E8D5DB',
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    paddingHorizontal: 14, paddingVertical: 12, marginBottom: 16,
-  },
-  searchEntryIcon: { fontSize: 18, color: '#8B0030' },
-  searchEntryText: { fontFamily: Fonts.body, fontSize: 14, color: '#9E8A8F' },
-  premiumCtaText: { fontFamily: Fonts.bodyBold, fontSize: 12, color: '#1A0008' },
+  chipActive: { backgroundColor: COLORS.text, borderColor: COLORS.text },
+  chipText: { fontFamily: Fonts.bodySemi, fontSize: 13, color: COLORS.muted },
+  chipTextActive: { color: '#fff' },
 
-  card: {
-    marginHorizontal: 20, backgroundColor: COLORS.white, borderRadius: 16,
-    padding: 16, gap: 10, borderWidth: 1, borderColor: COLORS.border, marginBottom: 20,
+  feed: { paddingHorizontal: 20, gap: 12 },
+  emptyState: {
+    backgroundColor: '#fff', borderRadius: 16, borderWidth: 1,
+    borderColor: '#E8D5DB', padding: 24, alignItems: 'center', gap: 8,
   },
-  levelRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  levelLabel: { fontFamily: Fonts.bodyBold, fontSize: 15, color: COLORS.text },
-  xpText: { fontFamily: Fonts.bodySemi, fontSize: 14, color: COLORS.wine },
-  xpBarTrack: { height: 10, backgroundColor: '#E8D5DB', borderRadius: 5, overflow: 'hidden' },
-  xpBarFill: { height: '100%', backgroundColor: COLORS.wine, borderRadius: 5 },
-  xpNextLabel: { fontFamily: Fonts.body, fontSize: 12, color: COLORS.muted, textAlign: 'right' },
-
-  sectionHeader: {
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-    marginHorizontal: 20, marginBottom: 10,
-  },
-  sectionTitle: {
-    fontFamily: Fonts.bodySemi, fontSize: 12, color: COLORS.muted,
-    textTransform: 'uppercase', letterSpacing: 1,
-  },
-  changeLessonLink: { fontFamily: Fonts.bodySemi, fontSize: 13, color: COLORS.wine },
-
-  journeyCard: {
-    marginHorizontal: 20, borderRadius: 16, borderWidth: 2,
-    backgroundColor: COLORS.white, padding: 16, gap: 14, marginBottom: 20,
-  },
-  journeyTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  journeyEmoji: { fontSize: 32 },
-  journeyTitle: { fontFamily: Fonts.bodyBold, fontSize: 16 },
-  journeySub: { fontFamily: Fonts.body, fontSize: 12, color: COLORS.muted, marginTop: 2 },
-
-  stepsRow: { flexDirection: 'row', alignItems: 'center' },
-  stepItem: { alignItems: 'center', gap: 4, minWidth: 56 },
-  stepDot: {
-    width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center',
-  },
-  stepDotText: { fontFamily: Fonts.bodyBold, fontSize: 11, color: '#fff' },
-  stepLabel: { fontFamily: Fonts.bodySemi, fontSize: 10 },
-  stepLine: { flex: 1, height: 2, backgroundColor: COLORS.border, marginBottom: 16 },
-
-  progressWrap: { gap: 6 },
-  progressTrack: { height: 8, backgroundColor: '#F0EDE8', borderRadius: 4, overflow: 'hidden' },
-  progressFill: { height: '100%', borderRadius: 4 },
-  progressLabel: { fontFamily: Fonts.body, fontSize: 12, color: COLORS.muted },
-
-  statusNote: {
-    backgroundColor: '#FFF8E8', borderRadius: 12, padding: 12, gap: 4,
-    borderWidth: 1, borderColor: '#F0E0B8',
-  },
-  statusNoteTitle: { fontFamily: Fonts.bodyBold, fontSize: 14, color: COLORS.text },
-  statusNoteSub: { fontFamily: Fonts.body, fontSize: 13, color: COLORS.muted, lineHeight: 18 },
-
-  examResult: {
-    alignItems: 'center', gap: 6, paddingVertical: 8,
-    backgroundColor: '#FBF7F0', borderRadius: 12,
-  },
-  examResultLabel: { fontFamily: Fonts.bodySemi, fontSize: 12, color: COLORS.muted, textTransform: 'uppercase', letterSpacing: 0.6 },
-  examResultSub: { fontFamily: Fonts.body, fontSize: 13, color: COLORS.muted },
-
-  primaryBtn: { borderRadius: 14, paddingVertical: 14, alignItems: 'center' },
-  primaryBtnText: { fontFamily: Fonts.bodyBold, fontSize: 15, color: '#fff' },
-  secondaryRow: { flexDirection: 'row', gap: 8 },
-  secondaryBtn: {
-    flex: 1, borderRadius: 12, paddingVertical: 11, alignItems: 'center',
-    backgroundColor: '#F0EDE8', borderWidth: 1, borderColor: COLORS.border,
-  },
-  secondaryBtnText: { fontFamily: Fonts.bodySemi, fontSize: 13, color: COLORS.text },
-
-  tastingRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    backgroundColor: '#FBF7F4', borderRadius: 12, padding: 12,
-    borderWidth: 1, borderColor: COLORS.border,
-  },
-  tastingRowEmoji: { fontSize: 22 },
-  tastingRowTitle: { fontFamily: Fonts.bodySemi, fontSize: 13, color: COLORS.text },
-  tastingRowSub: { fontFamily: Fonts.body, fontSize: 11, color: COLORS.muted, marginTop: 1 },
-  tastingRowCta: { fontFamily: Fonts.bodyBold, fontSize: 12 },
-
-  changeLessonBtn: {
-    paddingTop: 4, alignItems: 'center',
-  },
-  changeLessonBtnText: { fontFamily: Fonts.bodySemi, fontSize: 13, color: COLORS.muted },
-
-  emptyMission: {
-    marginHorizontal: 20, backgroundColor: COLORS.white, borderRadius: 16,
-    borderWidth: 1.5, borderColor: COLORS.border, borderStyle: 'dashed',
-    padding: 24, alignItems: 'center', gap: 8, marginBottom: 20,
-  },
-  emptyMissionText: { fontFamily: Fonts.bodySemi, fontSize: 15, color: COLORS.muted },
-  emptyMissionCta: { fontFamily: Fonts.bodyBold, fontSize: 14, color: COLORS.wine },
-
-  statsRow: { flexDirection: 'row', marginHorizontal: 20, gap: 10, marginBottom: 20 },
-  statBox: {
-    flex: 1, backgroundColor: COLORS.white, borderRadius: 14, borderWidth: 1,
-    borderColor: COLORS.border, padding: 14, alignItems: 'center', gap: 4,
-  },
-  statEmoji: { fontSize: 22 },
-  statValue: { fontFamily: Fonts.bodyBold, fontSize: 18, color: COLORS.text },
-  statLabel: { fontFamily: Fonts.body, fontSize: 11, color: COLORS.muted, textAlign: 'center' },
-
-  freeTastingCard: {
-    marginHorizontal: 20, backgroundColor: '#fff', borderRadius: 16,
-    borderWidth: 1.5, borderColor: COLORS.border,
-    padding: 16, flexDirection: 'row', alignItems: 'center',
-    justifyContent: 'space-between', marginBottom: 20,
-  },
-  freeTastingLeft: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 },
-  freeTastingText: { flex: 1 },
-  freeTastingEmoji: { fontSize: 26 },
-  freeTastingTitle: { fontFamily: Fonts.bodyBold, fontSize: 14, color: COLORS.text },
-  freeTastingSub: { fontFamily: Fonts.body, fontSize: 11, color: COLORS.muted, marginTop: 2 },
-  freeTastingCta: { fontFamily: Fonts.bodyBold, fontSize: 18, color: COLORS.wine, marginLeft: 8 },
-
-  factCard: {
-    marginHorizontal: 20, backgroundColor: COLORS.white, borderRadius: 16,
-    borderWidth: 1, borderColor: COLORS.border, padding: 16, gap: 10,
-  },
-  factHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  factLabel: {
-    fontFamily: Fonts.bodySemi, fontSize: 12, color: COLORS.wine,
-    textTransform: 'uppercase', letterSpacing: 0.8, flex: 1,
-  },
-  factEmoji: { fontSize: 18 },
-  factText: { fontFamily: Fonts.body, fontSize: 14, color: COLORS.text, lineHeight: 21 },
-  factNext: { alignSelf: 'flex-end' },
-  factNextText: { fontFamily: Fonts.bodySemi, fontSize: 13, color: COLORS.wine },
+  emptyText: { fontFamily: Fonts.body, fontSize: 13, color: '#9E8A8F', textAlign: 'center', lineHeight: 20 },
 });

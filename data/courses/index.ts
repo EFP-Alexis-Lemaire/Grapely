@@ -1,5 +1,7 @@
-import type { Course } from '@/data/courseTypes';
+﻿import type { Course } from '@/data/courseTypes';
 import { BASES_COURSE } from '@/data/courses/bases';
+import { DEGUSTATION_COURSE } from '@/data/courses/degustation';
+import { ACCORDS_COURSE } from '@/data/courses/accords';
 import { BOURGOGNE_COURSE } from '@/data/courses/bourgogne';
 import { BORDEAUX_COURSE } from '@/data/courses/bordeaux';
 import { CHAMPAGNE_COURSE } from '@/data/courses/champagne';
@@ -19,9 +21,14 @@ import {
   ARGENTINE_CHILI_COURSE, AUSTRALIE_NZ_COURSE,
 } from '@/data/courses/extraWorld';
 import { HALLOWEEN_2026_COURSE } from '@/data/courses/halloween2026';
+import { CHRISTMAS_2026_COURSE } from '@/data/courses/christmas2026';
+import { SICILE_COURSE, LISBONNE_COURSE, JEREZ_COURSE } from '@/data/courses/extraWorld2';
+import { TOKAJ_COURSE, SANTORIN_COURSE, GEORGIE_COURSE } from '@/data/courses/extraWorld3';
 
 export const COURSE_REGISTRY: Record<string, Course> = {
   bases: BASES_COURSE,
+  degustation: DEGUSTATION_COURSE,
+  accords: ACCORDS_COURSE,
   bourgogne: BOURGOGNE_COURSE,
   bordeaux: BORDEAUX_COURSE,
   champagne: CHAMPAGNE_COURSE,
@@ -46,8 +53,16 @@ export const COURSE_REGISTRY: Record<string, Course> = {
   oregon: OREGON_COURSE,
   argentine_chili: ARGENTINE_CHILI_COURSE,
   australie_nz: AUSTRALIE_NZ_COURSE,
-  // Événements éphémères
+  // Ã‰vÃ©nements Ã©phÃ©mÃ¨res
   halloween_2026: HALLOWEEN_2026_COURSE,
+  christmas_2026: CHRISTMAS_2026_COURSE,
+  // Nouvelles rÃ©gions
+  sicile: SICILE_COURSE,
+  lisbonne: LISBONNE_COURSE,
+  jerez: JEREZ_COURSE,
+  tokaj: TOKAJ_COURSE,
+  santorin: SANTORIN_COURSE,
+  georgie: GEORGIE_COURSE,
 };
 
 export function getCourse(id: string | undefined | null): Course | null {
@@ -60,3 +75,4 @@ export function courseActivityCount(id: string): number {
   if (!course) return 10;
   return course.modules.reduce((sum, mod) => sum + mod.activities.length, 0);
 }
+

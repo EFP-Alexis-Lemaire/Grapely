@@ -6,8 +6,6 @@ import { useUserStore } from '@/store/useUserStore';
 import LessonEngine from '@/components/lesson/LessonEngine';
 import { Fonts } from '@/constants/fonts';
 import { getCourse } from '@/data/courses';
-import { isLessonFree } from '@/data/lessons';
-import PremiumLock from '@/components/PremiumLock';
 import type { ActivityResult } from '@/data/courseTypes';
 import { seedMemoFromCourse } from '@/lib/memoService';
 import { triggerDropReward } from '@/lib/dropsService';
@@ -39,10 +37,8 @@ export default function LessonScreen() {
     );
   }
 
-  // Verrou Premium : les gratuits n'ouvrent que les leçons gratuites
-  if (!profile?.isPremium && !isLessonFree(id)) {
-    return <PremiumLock title="Leçon Premium" />;
-  }
+  // Toutes les leçons sont accessibles à tous ; seules les fonctions IA
+  // restent limitées pour les comptes gratuits.
 
   // ── Sauvegarde partielle (quitter en cours) ───────────────────────────────
   async function handleSaveAndExit(currentIndex: number, results: ActivityResult[]) {
@@ -145,6 +141,10 @@ export default function LessonScreen() {
         <Text style={styles.finishTitle}>{isPerfect ? 'Parfait !' : 'Bien joué !'}</Text>
         <Text style={styles.finishScore}>Score : {finalScore}/10</Text>
 
+        <Text style={[styles.finishScore, { fontSize: 13, marginTop: 4 }]}>
+          Leçon terminée ! Tu peux maintenant passer l'examen pour débloquer ton badge.
+        </Text>
+
         <View style={[styles.xpBadge, { backgroundColor: course.color + '15', borderColor: course.color }]}>
           <Text style={[styles.xpBadgeText, { color: course.color }]}>+{earnedXP} XP gagnés</Text>
         </View>
@@ -159,6 +159,12 @@ export default function LessonScreen() {
         <View style={styles.finishButtons}>
           <Pressable
             style={[styles.finishBtn, { backgroundColor: course.color }]}
+            onPress={() => router.replace(`/exam/${id}` as any)}
+          >
+            <Text style={styles.finishBtnText}>📝 Passer l'examen de cette leçon</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.finishBtn, { backgroundColor: '#2E7D32' }]}
             onPress={() => router.replace('/(tabs)')}
           >
             <Text style={styles.finishBtnText}>Retour à l'accueil</Text>

@@ -13,6 +13,7 @@ import {
 import { useRouter } from 'expo-router';
 import { supabase } from '@/lib/supabase';
 import { useUserStore } from '@/store/useUserStore';
+import { isUsernameAllowed } from '@/lib/moderation';
 import Mascot from '@/components/Mascot';
 
 const USERNAME_REGEX = /^[a-zA-Z0-9_]{3,20}$/;
@@ -28,6 +29,7 @@ export default function UsernameScreen() {
     if (value.length < 3) return 'Au moins 3 caractères.';
     if (value.length > 20) return '20 caractères max.';
     if (!USERNAME_REGEX.test(value)) return 'Lettres, chiffres et _ uniquement.';
+    if (!isUsernameAllowed(value)) return 'Ce pseudo n\u2019est pas autorisé, choisis-en un autre.';
     return '';
   }
 
@@ -69,7 +71,7 @@ export default function UsernameScreen() {
 
       updateProfile({ username: username.toLowerCase() });
       setOnboardingStep(3);
-      router.replace('/(onboarding)/chat');
+      router.replace('/(onboarding)/notifs');
     } catch (err: any) {
       Alert.alert('Erreur', err.message ?? 'Une erreur est survenue.');
     } finally {

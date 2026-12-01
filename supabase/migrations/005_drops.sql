@@ -1,5 +1,5 @@
 -- ============================================================
--- Grapely — Migration 005 : système de gouttes
+-- Rovinna — Migration 005 : système de gouttes
 -- À exécuter dans : Supabase Dashboard → SQL Editor
 -- ============================================================
 

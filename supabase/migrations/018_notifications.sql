@@ -1,5 +1,5 @@
 -- ============================================================
--- Grapely — Migration 018 : notifications push + préférences
+-- Rovinna — Migration 018 : notifications push + préférences
 -- - profiles.push_token : token Expo Push (nullable)
 -- - profiles.notif_prefs : jsonb { commercial, drops_reminder,
 --   friend_post, mention, event_new, friend_milestone, streak_danger }

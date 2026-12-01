@@ -6,9 +6,9 @@ import {
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '@/lib/supabase';
-import { useUserStore } from '@/store/useUserStore';
+import { useUserStore, type WineLevel } from '@/store/useUserStore';
 import {
-  getLessonsByCountry, getRecommendedLesson, DIFFICULTY_LABELS, isLessonFree,
+  getLessonsByCountry, getRecommendedLesson, DIFFICULTY_LABELS,
   type Lesson, type LessonCountry,
 } from '@/data/lessons';
 import Mascot from '@/components/Mascot';
@@ -22,7 +22,18 @@ const COUNTRY_FLAGS: Record<LessonCountry, string> = {
   portugal:  '🇵🇹',
   allemagne: '🇩🇪',
   usa:       '🇺🇸',
-  nouveau_monde: '🌎',
+  argentine: '🇦🇷',
+  australie: '🇦🇺',
+  hongrie: '🇭🇺',
+  grece: '🇬🇷',
+  georgie: '🇬🇪',
+};
+
+const START_HINTS: Record<WineLevel, string> = {
+  debutant: 'On commence par les bases du vin, puis on explore le monde du vin !',
+  amateur: 'Tu connais déjà quelques vins : on affine ta dégustation avant les régions.',
+  passionne: 'Tu connais déjà quelques vins : on affine ta dégustation avant les régions.',
+  expert: 'Niveau expert : on attaque directement les accords mets & vins.',
 };
 
 export default function PickLessonScreen() {
@@ -33,14 +44,14 @@ export default function PickLessonScreen() {
   const [loading, setLoading] = useState(false);
   const [openCountries, setOpenCountries] = useState<Set<LessonCountry>>(new Set(['fondation', 'france']));
 
-  const recommended = getRecommendedLesson(profile?.wineLevel ?? 'debutant');
+  const level = profile?.wineLevel ?? 'debutant';
+  const recommended = getRecommendedLesson(level);
   const grouped = getLessonsByCountry();
-  const isPremium = profile?.isPremium ?? false;
 
-  // Freemium : mêmes règles que partout (cf. isLessonFree)
-  function isLocked(lesson: Lesson): boolean {
-    if (isPremium) return false;
-    return !isLessonFree(lesson.id);
+  // Toutes les leçons sont ouvertes à tous. Seul le drapeau `available`
+  // (contenu en test ou à venir) peut encore verrouiller une leçon.
+  function isLocked(_lesson: Lesson): boolean {
+    return false;
   }
   const fadeAnim = useRef(new Animated.Value(0)).current;
 
@@ -84,11 +95,7 @@ export default function PickLessonScreen() {
         <Mascot size={60} mood="excited" />
         <View style={{ flex: 1 }}>
           <Text style={S.title}>Choisis ta leçon</Text>
-          <Text style={S.subtitle}>
-            {profile?.wineLevel === 'debutant'
-              ? 'Commence par les fondations, puis explore le monde du vin !'
-              : `Niveau ${profile?.wineLevel} — explore les régions qui t'intéressent`}
-          </Text>
+          <Text style={S.subtitle}>{START_HINTS[level]}</Text>
         </View>
       </Animated.View>
 
@@ -172,9 +179,8 @@ function CountryGroup({ country, label, flag, lessons, isOpen, selected, recomme
   onSelect: (l: Lesson) => void;
 }) {
   const available = lessons.filter(l => l.available);
-  const locked    = lessons.filter(l => !l.available);
+  const upcoming  = lessons.filter(l => !l.available);
   const hasSelected = lessons.some(l => l.id === selected?.id);
-  const freeCount = available.filter(l => !isLocked(l)).length;
 
   return (
     <View style={S.countryGroup}>
@@ -184,9 +190,7 @@ function CountryGroup({ country, label, flag, lessons, isOpen, selected, recomme
         <Text style={S.countryLabel}>{label}</Text>
         <View style={S.countryMeta}>
           <Text style={S.countryCount}>
-            {freeCount > 0 ? `${freeCount} gratuite${freeCount > 1 ? 's' : ''}` : ''}
-            {available.length - freeCount > 0 && freeCount > 0 ? ' · ' : ''}
-            {available.length - freeCount > 0 ? `${available.length - freeCount} Premium` : ''}
+            {available.length > 0 ? `${available.length} leçon${available.length > 1 ? 's' : ''}` : ''}
           </Text>
           <Text style={S.countryChevron}>{isOpen ? '▲' : '▼'}</Text>
         </View>
@@ -206,7 +210,7 @@ function CountryGroup({ country, label, flag, lessons, isOpen, selected, recomme
               onPress={() => onSelect(lesson)}
             />
           ))}
-          {locked.map(lesson => (
+          {upcoming.map(lesson => (
             <LessonCard key={lesson.id} lesson={lesson} isLocked compact />
           ))}
         </View>
@@ -259,7 +263,7 @@ function LessonCard({ lesson, isSelected = false, isRecommended = false, isLocke
             )}
             {locked && isLocked && (
               <View style={S.premiumPill}>
-                <Text style={S.premiumPillText}>Premium</Text>
+                <Text style={S.premiumPillText}>Bientôt</Text>
               </View>
             )}
           </View>

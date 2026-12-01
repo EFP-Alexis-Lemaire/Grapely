@@ -4,22 +4,9 @@ export interface WineSuggestion {
 }
 
 export const GENERIC_SUGGESTIONS: WineSuggestion[] = [
-  {
-    name: 'Un vin que tu aimes déjà',
-    note: 'Parfait : on apprend à décrire ce que tu apprécies sans le savoir.',
-  },
-  {
-    name: 'Un rouge souple (Merlot, Gamay, Pinot)',
-    note: 'Accessible, fruité et idéal pour démarrer le vocabulaire du vin.',
-  },
-  {
-    name: 'Un blanc sec (Sauvignon, Chardonnay)',
-    note: 'Des arômes francs et une acidité qu\'on repère facilement.',
-  },
-  {
-    name: 'Un vin de ta région',
-    note: 'Découvrir ce qui pousse près de chez toi, c\'est le meilleur apprentissage.',
-  },
+  { name: 'Un rouge souple (Merlot, Gamay)', note: '10-15 € · fruité, accessible, idéal pour démarrer.' },
+  { name: 'Un blanc sec (Sauvignon, Chardonnay)', note: '12-18 € · arômes francs, acidité repérable.' },
+  { name: 'Un vin de ta région', note: '8-15 € · découvrir ce qui pousse près de chez toi.' },
 ];
 
 export const WINE_SUGGESTIONS: Record<string, WineSuggestion[]> = {
@@ -28,6 +15,21 @@ export const WINE_SUGGESTIONS: Record<string, WineSuggestion[]> = {
     { name: 'Puligny-Montrachet', note: 'Blanc de grande race : noisette, beurre, longueur.' },
     { name: 'Pinot Noir de la Côte de Nuits', note: 'Le grand rouge bourguignon : cerise, sous-bois, délicatesse.' },
     { name: 'Crémant de Bourgogne', note: 'Le retour des bulles de la région, un excellent accord.' },
+  ],
+  bases: [
+    { name: 'Un rouge souple (Merlot, Gamay)', note: '10-15 € · fruité, accessible, idéal pour démarrer.' },
+    { name: 'Un blanc sec (Sauvignon, Chardonnay)', note: '12-18 € · arômes francs, acidité repérable.' },
+    { name: 'Un vin de ta région', note: '8-15 € · découvrir ce qui pousse près de chez toi.' },
+  ],
+  degustation: [
+    { name: 'Muscadet Sèvre-et-Maine sur lie', note: '8-12 € · acidité vive, finale saline : le vin-école de la fraîcheur.' },
+    { name: 'Bourgogne Pinot Noir (Louis Jadot)', note: '15-25 € · robe rubis, tanins fins : parfait pour décrire la structure.' },
+    { name: 'Sauternes (demi-bouteille)', note: '20-30 € · liquoreux équilibré : l\'exercice idéal pour le duo sucre / acidité.' },
+  ],
+  accords: [
+    { name: 'Sancerre blanc', note: '15-22 € · Sauvignon vif : chèvre, asperges, salade bien assaisonnée.' },
+    { name: 'Cru du Beaujolais (Fleurie ou Morgon)', note: '15-25 € · fruit et tanins souples : charcuterie, volaille, champignons.' },
+    { name: 'Banyuls ou Porto ruby', note: '15-30 € · vin doux : chocolat noir et fromage persillé.' },
   ],
   bordeaux: [
     { name: 'Château classé du Médoc', note: 'Cabernet Sauvignon : tanins, cassis, la rive gauche.' },
@@ -70,6 +72,21 @@ export const WINE_SUGGESTIONS: Record<string, WineSuggestion[]> = {
     { name: 'Bandol rouge', note: 'Mourvèdre : puissant, épicé, vieillit magnifiquement.' },
     { name: 'Côtes de Provence Sainte-Victoire', note: 'Un rosé tendance pour comparer les styles.' },
   ],
+  languedoc: [
+    { name: 'Pic Saint-Loup', note: '12-18 € · Syrah, garrigue, fraîcheur' },
+    { name: 'Faugères', note: '10-16 € · schistes, minéral' },
+    { name: 'Corbières', note: '8-14 € · Carignan, Garrigue' },
+  ],
+  sud_ouest: [
+    { name: 'Madiran', note: '15-25 € · Tannat, puissant' },
+    { name: 'Cahors', note: '12-20 € · Malbec, noir' },
+    { name: 'Jurançon sec', note: '12-18 € · Gros Manseng, vif' },
+  ],
+  jura: [
+    { name: 'Arbois (Poulsard/Trousseau)', note: '18-28 € · rouge léger, oxydatif' },
+    { name: 'Vin jaune', note: '40-70 € · Savagnin, noix, longueur' },
+    { name: 'Crémant du Jura', note: '12-18 € · bulles jurassiennes' },
+  ],
   italie: [
     { name: 'Barolo DOCG', note: 'Nebbiolo : tanins fins, rose fané, longueur légendaire.' },
     { name: 'Barbaresco DOCG', note: 'Le cousin plus élégant et précoce du Barolo.' },
@@ -88,9 +105,12 @@ export const WINE_SUGGESTIONS: Record<string, WineSuggestion[]> = {
   espagne: [
     { name: 'Rioja Crianza ou Reserva', note: 'Tempranillo élevé en barrique : vanille et fruits rouges.' },
     { name: 'Gran Reserva Rioja', note: 'L\'élevage long, l\'élégance espagnole avec l\'âge.' },
+    { name: 'Albariño de Rías Baixas', note: 'Blanc frais et salin de Galice.' },
   ],
   priorat: [
     { name: 'Priorat DOCa', note: 'Grenache et Carignan sur schistes : noir, minéral, puissant.' },
+    { name: 'Montsant', note: 'Le voisin accessible du Priorat.' },
+    { name: 'Penedès Cava', note: 'Les bulles catalanes.' },
   ],
   portugal: [
     { name: 'Douro DOC sec', note: 'Un rouge sec du Douro : Touriga National et épices.' },
@@ -100,14 +120,17 @@ export const WINE_SUGGESTIONS: Record<string, WineSuggestion[]> = {
   vinho_verde: [
     { name: 'Alvarinho de Monção', note: 'Le roi blanc du Minho : salin, frais, intense.' },
     { name: 'Vinho Verde rosé', note: 'Une petite touche fruitée et légère pour varier.' },
+    { name: 'Loureiro', note: 'Blanc floral et citronné.' },
   ],
   allemagne: [
     { name: 'Riesling Kabinett', note: 'Le sec à demi-sec sur ardoise : citron, minéralité.' },
     { name: 'Riesling Spätlese', note: 'Un cran au-dessus : plus de richesse et de longueur.' },
+    { name: 'Riesling Auslese', note: 'Plus riche, parfois botrytisé.' },
   ],
   rheingau: [
     { name: 'Riesling du Rheingau (Johannisberg)', note: 'Le Riesling de la rive sud du Rhin, sec et racé.' },
     { name: 'Spätburgunder d\'Assmannshausen', note: 'Le Pinot Noir allemand des grands sites.' },
+    { name: 'Riesling Erstes Gewächs', note: 'Le grand cru sec du Rheingau.' },
   ],
   californie: [
     { name: 'Napa Cabernet Sauvignon', note: 'Concentré, boisé, le style américain assumé.' },
@@ -116,6 +139,8 @@ export const WINE_SUGGESTIONS: Record<string, WineSuggestion[]> = {
   ],
   oregon: [
     { name: 'Pinot Noir de la Willamette', note: 'Le pont avec la Bourgogne : fraîcheur et fruits rouges.' },
+    { name: 'Chardonnay de l\'Oregon', note: 'Frais et minéral, style bourguignon.' },
+    { name: 'Pinot Gris de l\'Oregon', note: 'Rond et aromatique.' },
   ],
   argentine_chili: [
     { name: 'Malbec de Mendoza', note: 'Violette, générosité andine, tanins souples.' },
@@ -125,10 +150,43 @@ export const WINE_SUGGESTIONS: Record<string, WineSuggestion[]> = {
   australie_nz: [
     { name: 'Shiraz de Barossa', note: 'La Syrah solaire : fruits noirs, chêne, puissance.' },
     { name: 'Sauvignon de Marlborough', note: 'Fruit de la passion et buis : le style néo-zélandais.' },
+    { name: 'Pinot Noir de Central Otago', note: 'Le grand rouge néo-zélandais.' },
   ],
   libre: GENERIC_SUGGESTIONS,
+  sicile: [
+    { name: 'Etna Rosso', note: '20-30 € · Nerello Mascalese, minéral, altitude' },
+    { name: "Nero d'Avola", note: '15-20 € · puissant, fruit noir, épices' },
+    { name: 'Cerasuolo di Vittoria', note: "18-25 € · Nero d'Avola + Frappato, fruité" },
+  ],
+  lisbonne: [
+    { name: 'Bucelas (Arinto)', note: '15-20 € · frais, acide, agrumes' },
+    { name: 'Colares (Ramisco)', note: '30-45 € · tannique, salin, sur sable' },
+    { name: 'Moscatel de Setúbal', note: '15-25 € · muté doux, muscat' },
+  ],
+  jerez: [
+    { name: 'Tío Pepe Fino', note: '12-15 € · sec, salin, sous flor' },
+    { name: 'Lustau Amontillado', note: '20-25 € · noisette, oxydatif' },
+    { name: 'Pedro Ximénez', note: '15-20 € · doux extrême, dessert' },
+  ],
+  tokaj: [
+    { name: 'Furmint sec', note: '20-25 € · minéral, acide, grande qualité' },
+    { name: 'Tokaji Aszú 5 puttonyos', note: '25-35 € · doux, botrytis' },
+    { name: 'Tokaji Aszú 6 puttonyos', note: '60-100 € · le plus riche' },
+  ],
+  santorin: [
+    { name: 'Assyrtiko de Santorin', note: '20-30 € · sel, fumée, acidité' },
+    { name: 'Nykteri', note: '25-35 € · Assyrtiko élevé en fût' },
+    { name: 'Vinsanto', note: '30-45 € · doux, raisins séchés' },
+  ],
+  georgie: [
+    { name: 'Saperavi', note: '15-25 € · teinturier, tanins, garde' },
+    { name: 'Rkatsiteli qvevri', note: '18-28 € · ambré, macération' },
+    { name: 'Mukuzani', note: '15-25 € · Saperavi, 3 ans de fût' },
+  ],
 };
 
 export function getWineSuggestions(courseId: string): WineSuggestion[] {
-  return WINE_SUGGESTIONS[courseId] ?? GENERIC_SUGGESTIONS;
+  const list = WINE_SUGGESTIONS[courseId] ?? GENERIC_SUGGESTIONS;
+  // 3 suggestions max, correspondant à la leçon (pas de remplissage générique)
+  return list.slice(0, 3);
 }

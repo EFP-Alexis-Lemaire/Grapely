@@ -1,5 +1,5 @@
 -- ============================================================
--- Grapely — Migration 017 : badges de série (streak milestones)
+-- Rovinna — Migration 017 : badges de série (streak milestones)
 -- - profiles.streak_milestones : paliers déjà fêtés (5/10/100/1000),
 --   pour ne publier qu'une fois par palier même si la série retombe.
 -- - posts.type accepte 'streak' (publication auto du palier).

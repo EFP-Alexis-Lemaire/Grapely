@@ -1,5 +1,5 @@
 -- ============================================================
--- Grapely — Migration 016 : autoriser le SQL direct sur is_premium
+-- Rovinna — Migration 016 : autoriser le SQL direct sur is_premium
 -- Le trigger 011 bloquait aussi l'éditeur SQL du dashboard
 -- (pas de JWT → pas de rôle service_role). Or un accès SQL
 -- direct = déjà un accès total : le verrou ne protégeait que

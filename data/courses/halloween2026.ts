@@ -1,7 +1,7 @@
 import type { Course } from '@/data/courseTypes';
 
 // ============================================================
-// Grapely — Événement Halloween 2026 : Cahors, le vin noir
+// Rovinna — Événement Halloween 2026 : Cahors, le vin noir
 // Leçon éphémère (jusqu'au 02/11/2026) + badge exclusif.
 // Thème : pourquoi ce vin est le vin d'Halloween — d'où il vient
 // (Lot, Cahors), comment il est produit (Malbec, vin noir),

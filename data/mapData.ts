@@ -1,5 +1,5 @@
 // ============================================================
-// Grapely — Données géographiques des activités carte
+// Rovinna — Données géographiques des activités carte
 // Carte native (react-native-maps) : tap direct → coordonnée,
 // pas de calcul pixel. Zones = cercles GPS (centre + rayon).
 // ============================================================
@@ -30,10 +30,17 @@ export interface StaticMapConfig {
 export const MAP_REGIONS: Record<string, StaticMapConfig> = {
   france:       { latitude: 46.8,  longitude: 2.3,    baseZoom: 5 },
   bourgogne:    { latitude: 47.0,  longitude: 4.85,   baseZoom: 8 },
-  italie:       { latitude: 42.9,  longitude: 12.5,   baseZoom: 6 },
+  // Centrée plus au sud pour que la Sicile (37,6° N) reste visible.
+  italie:       { latitude: 42.3,  longitude: 12.5,   baseZoom: 6 },
   espagne:      { latitude: 40.3,  longitude: -3.7,   baseZoom: 6 },
   portugal:     { latitude: 39.6,  longitude: -8.0,   baseZoom: 7 },
   allemagne:    { latitude: 51.0,  longitude: 10.3,   baseZoom: 6 },
+  // Hongrie : Tokaj-Hegyalja (nord-est) et les régions du lac Balaton.
+  hongrie:      { latitude: 47.4,  longitude: 19.6,   baseZoom: 6 },
+  // Grèce : la mer Égée, le Péloponnèse et le nord.
+  grece:        { latitude: 38.2,  longitude: 23.6,   baseZoom: 6 },
+  // Géorgie : Kakhétie à l'est, Karthlie au centre, Imérétie à l'ouest.
+  georgie:      { latitude: 42.2,  longitude: 43.5,   baseZoom: 5 },
   usa_ouest:    { latitude: 38.5,  longitude: -121.0, baseZoom: 5 },
   amerique_sud: { latitude: -32.0, longitude: -66.0,  baseZoom: 4 },
   oceanie:      { latitude: -37.0, longitude: 157.0,  baseZoom: 4 },
@@ -78,18 +85,50 @@ export const ZONE_COORDS: Record<string, ZoneCoord> = {
   venetie:  { lat: 45.5, lng: 11.0, radiusKm: 70 },
   sicile:   { lat: 37.6, lng: 14.0, radiusKm: 90 },
   pouilles: { lat: 41.0, lng: 16.5, radiusKm: 90 },
+  // Sicile — sous-régions (rayons serrés : ce sont des terroirs précis)
+  etna:      { lat: 37.75, lng: 15.00, radiusKm: 28 },
+  vittoria:  { lat: 36.95, lng: 14.53, radiusKm: 20 },
+  marsala:   { lat: 37.80, lng: 12.44, radiusKm: 22 },
+  // Piémont — crus
+  barolo:     { lat: 44.61, lng: 7.94, radiusKm: 16 },
+  barbaresco: { lat: 44.72, lng: 8.08, radiusKm: 12 },
 
   // Espagne
   rioja:        { lat: 42.45, lng: -2.6, radiusKm: 55 },
   priorat:      { lat: 41.2,  lng: 0.8,  radiusKm: 45 },
   ribera_duero: { lat: 41.7,  lng: -3.7, radiusKm: 60 },
   rias_baixas:  { lat: 42.5,  lng: -8.6, radiusKm: 55 },
+  jerez:        { lat: 36.68, lng: -6.13, radiusKm: 45 },
 
   // Portugal
   douro:       { lat: 41.15, lng: -7.7, radiusKm: 45 },
   vinho_verde: { lat: 41.7,  lng: -8.4, radiusKm: 40 },
   alentejo:    { lat: 38.6,  lng: -7.9, radiusKm: 70 },
   dao:         { lat: 40.4,  lng: -7.9, radiusKm: 40 },
+  // Lisbonne et ses appellations
+  lisbonne:    { lat: 38.72, lng: -9.14, radiusKm: 40 },
+  bucelas:     { lat: 38.90, lng: -9.12, radiusKm: 12 },
+  colares:     { lat: 38.80, lng: -9.45, radiusKm: 10 },
+  setubal:     { lat: 38.52, lng: -8.89, radiusKm: 25 },
+
+  // Hongrie
+  tokaj:     { lat: 48.13, lng: 21.40, radiusKm: 30 },
+  eger:      { lat: 47.90, lng: 20.37, radiusKm: 25 },
+  balaton:   { lat: 46.90, lng: 17.90, radiusKm: 50 },
+  villany:   { lat: 45.85, lng: 18.35, radiusKm: 22 },
+  szekszard: { lat: 46.35, lng: 18.70, radiusKm: 22 },
+
+  // Grèce
+  santorini: { lat: 36.40, lng: 25.43, radiusKm: 22 },
+  nemea:     { lat: 37.82, lng: 22.66, radiusKm: 25 },
+  naoussa:   { lat: 40.63, lng: 22.07, radiusKm: 20 },
+  mantinia:  { lat: 37.55, lng: 22.40, radiusKm: 25 },
+
+  // Géorgie
+  kakheti:   { lat: 41.90, lng: 45.70, radiusKm: 60 },
+  kartli:    { lat: 41.80, lng: 44.50, radiusKm: 55 },
+  imereti:   { lat: 42.20, lng: 42.90, radiusKm: 55 },
+  racha:     { lat: 42.55, lng: 43.00, radiusKm: 30 },
 
   // Allemagne
   moselle:   { lat: 49.9, lng: 7.0,  radiusKm: 50 },
@@ -165,7 +204,25 @@ export const ZONES_BY_MAP: Record<string, MapZoneDef[]> = {
     { id: 'barossa', label: 'Barossa Valley' },
     { id: 'marlborough', label: 'Marlborough (NZ)' },
     { id: 'hunter', label: 'Hunter Valley' },
-    { id: 'margaret_river', label: 'Margaret River' },
+  ],
+  hongrie: [
+    { id: 'tokaj', label: 'Tokaj-Hegyalja' },
+    { id: 'eger', label: 'Eger' },
+    { id: 'balaton', label: 'Balaton' },
+    { id: 'villany', label: 'Villány' },
+    { id: 'szekszard', label: 'Szekszárd' },
+  ],
+  grece: [
+    { id: 'santorini', label: 'Santorin' },
+    { id: 'nemea', label: 'Némée' },
+    { id: 'naoussa', label: 'Naoussa' },
+    { id: 'mantinia', label: 'Mantinée' },
+  ],
+  georgie: [
+    { id: 'kakheti', label: 'Kakhétie' },
+    { id: 'kartli', label: 'Karthlie' },
+    { id: 'imereti', label: 'Imérétie' },
+    { id: 'racha', label: 'Ratcha' },
   ],
 };
 

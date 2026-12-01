@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Device from 'expo-device';
 import Constants from 'expo-constants';
 import { supabase } from '@/lib/supabase';
@@ -62,21 +63,27 @@ export type NotifKey =
   | 'commercial'
   | 'drops_reminder'
   | 'friend_post'
+  | 'friend_request'
+  | 'friend_accepted'
   | 'mention'
   | 'comment'
   | 'event_new'
   | 'friend_milestone'
-  | 'streak_danger';
+  | 'streak_danger'
+  | 'subscription_ending';
 
 export const NOTIF_META: { key: NotifKey; label: string; desc: string }[] = [
   { key: 'friend_post', label: 'Posts de mes amis', desc: 'Quand un ami partage sur son mur' },
+  { key: 'friend_request', label: "Demandes d'ami", desc: "Quand quelqu'un veut devenir ton ami" },
+  { key: 'friend_accepted', label: "Amis acceptés", desc: "Quand ta demande d'ami est acceptée" },
   { key: 'mention', label: 'Mentions @', desc: 'Quand on me mentionne' },
   { key: 'comment', label: 'Réponses à mes posts', desc: 'Quand on commente mes publications' },
   { key: 'drops_reminder', label: 'Gouttes en danger', desc: 'Rappel 3h avant expiration' },
   { key: 'streak_danger', label: 'Série en danger', desc: 'Rappel du soir si pas d\u2019activité' },
   { key: 'friend_milestone', label: 'Exploits des amis', desc: 'Paliers de série de mes amis' },
+  { key: 'subscription_ending', label: 'Fin d\u2019abonnement', desc: 'Rappel la veille de la fin de mon annuel' },
   { key: 'event_new', label: 'Événements', desc: 'Nouvelle leçon éphémère disponible' },
-  { key: 'commercial', label: 'Offres Grapely', desc: 'Annonces et promotions' },
+  { key: 'commercial', label: 'Offres Rovinna', desc: 'Annonces et promotions' },
 ];
 
 export type NotifPrefs = Record<NotifKey, boolean>;
@@ -85,11 +92,14 @@ export const DEFAULT_PREFS: NotifPrefs = {
   commercial: true,
   drops_reminder: true,
   friend_post: true,
+  friend_request: true,
+  friend_accepted: true,
   mention: true,
   comment: true,
   event_new: true,
   friend_milestone: true,
   streak_danger: true,
+  subscription_ending: true,
 };
 
 export function mergePrefs(raw: any): NotifPrefs {
@@ -118,7 +128,7 @@ export async function registerForPushAsync(userId: string): Promise<string | nul
   if (!N || !Device.isDevice) return null;
   if (Platform.OS === 'android') {
     await N.setNotificationChannelAsync('default', {
-      name: 'Grapely',
+      name: 'Rovinna',
       importance: N.AndroidImportance.DEFAULT,
     });
   }
@@ -133,8 +143,32 @@ export async function registerForPushAsync(userId: string): Promise<string | nul
   const projectId =
     Constants?.expoConfig?.extra?.eas?.projectId ?? '8f40573b-2d55-4177-8687-a969b0f6bd4d';
   const token = (await N.getExpoPushTokenAsync({ projectId })).data;
+  // Table multi-appareils (1 ligne / appareil) + mémorisation locale
+  // pour suppression au logout (sinon l'ancien compte reçoit tout).
+  // upsert = transfert vers le compte courant si l'appareil change de main.
+  try {
+    await supabase.from('push_tokens').upsert(
+      { token, user_id: userId },
+      { onConflict: 'token' }
+    );
+  } catch (_) {}
+  try {
+    await AsyncStorage.setItem('rovinna_push_token', token);
+  } catch (_) {}
+  // Compat : colonne historique (mono-appareil)
   await supabase.from('profiles').update({ push_token: token }).eq('id', userId);
   return token;
+}
+
+/** Retire le token de CET appareil (à appeler au logout). */
+export async function unregisterPushToken(): Promise<void> {
+  try {
+    const token = await AsyncStorage.getItem('rovinna_push_token');
+    if (token) {
+      await supabase.from('push_tokens').delete().eq('token', token);
+    }
+    await AsyncStorage.removeItem('rovinna_push_token');
+  } catch (_) {}
 }
 
 // ── Préférences ─────────────────────────────────────────────────────────────
@@ -151,6 +185,43 @@ export async function saveNotifPrefs(userId: string, prefs: NotifPrefs): Promise
 
 const DROPS_REMINDER_ID = 'drops-reminder';
 const STREAK_DANGER_ID = 'streak-danger';
+const SUBSCRIPTION_ENDING_ID = 'subscription-ending';
+
+/** Rappel de fin d'abonnement annuel : la veille de l'échéance, une fois par cycle. */
+export async function scheduleSubscriptionEnding(
+  expires: Date,
+  prefEnabled: boolean
+): Promise<void> {
+  const N = getNotifications();
+  if (!N || !prefEnabled) return;
+  try {
+    const oneDayMs = 24 * 60 * 60 * 1000;
+    const fireAtMs = expires.getTime() - oneDayMs;
+
+    // TestFlight / sandbox : un abonnement annuel expire en 1 heure environ.
+    // La veille est déjà passée → ne pas afficher de faux rappel après l'achat.
+    if (fireAtMs <= Date.now() + 60_000) return;
+
+    const key = `sub_ending_notified:${expires.toISOString()}`;
+    const already = await AsyncStorage.getItem(key);
+    if (already) return;
+
+    await N.cancelScheduledNotificationAsync(SUBSCRIPTION_ENDING_ID);
+    await N.scheduleNotificationAsync({
+      identifier: SUBSCRIPTION_ENDING_ID,
+      content: {
+        title: 'Ton Premium annuel se termine demain',
+        body: 'Renouvelle pour conserver tes fonctionnalités IA et tes scans illimités.',
+        data: { kind: 'subscription_ending' },
+      },
+      trigger: {
+        type: N.SchedulableTriggerInputTypes.DATE,
+        date: new Date(fireAtMs),
+      },
+    });
+    await AsyncStorage.setItem(key, '1');
+  } catch (_) {}
+}
 
 /** Planifie le rappel 3h avant l'expiration des gouttes (annule le précédent). */
 export async function scheduleDropsReminder(expiry: Date): Promise<void> {

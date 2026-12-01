@@ -1,7 +1,7 @@
-# GRAPELY — Récap Projet
+# ROVINNA — Récap Projet
 
 ## Concept
-Grapely est le **Duolingo du vin**. L'objectif est de faire découvrir le vin de façon ludique,
+Rovinna est le **Duolingo du vin**. L'objectif est de faire découvrir le vin de façon ludique,
 progressive et sociale — une région par mois, avec des leçons interactives, des dégustations
 guidées, des défis entre amis et un suivi de progression gamifié.
 
@@ -114,8 +114,8 @@ Chaque région est une leçon complète décomposée en séquences :
    - Bouteilles recommandées avec arômes attendus
    - Plats suggérés pour l'accord mets-vins
    - Fiche de dégustation à remplir (nez, bouche, note, plat)
-5. **Test final** — QCM récapitulatif, recommen­çable à l'infini
-6. **Badge de région** — débloqué à la validation du test ✓
+5. **En pratique** — service, température et accord mets-vin adaptés à la région
+6. **Badge de région** — débloqué à la validation de l'examen ✓
 
 ### Contenu du mois 1 (Bourgogne) — déjà documenté
 - Règle d'or : Région ≠ Appellation ≠ Cépage
@@ -177,7 +177,7 @@ Chaque région est une leçon complète décomposée en séquences :
 - **Email + mot de passe** ✓ (avec confirmation email + deep link)
 - **Google OAuth** ✓ (via WebBrowser + Supabase, client secret côté Supabase uniquement)
 - **Apple OAuth** — en attente (bouton noir placeholder, nécessite Apple Developer account)
-- Redirect URL : `grapely://auth/callback`
+- Redirect URL : `rovinna://auth/callback`
 
 ---
 

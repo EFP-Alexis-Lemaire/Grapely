@@ -11,24 +11,33 @@ import Purchases, {
 export const PREMIUM_ENTITLEMENT_ID = 'premium';
 
 const IOS_API_KEY = process.env.EXPO_PUBLIC_REVENUECAT_IOS_KEY ?? '';
+const ANDROID_API_KEY = process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_KEY ?? '';
 
 let configured = false;
 
-// Disponible uniquement sur iOS quand une clé publique plateforme est fournie.
+function platformKey(): string {
+  if (Platform.OS === 'ios') return IOS_API_KEY;
+  if (Platform.OS === 'android') return ANDROID_API_KEY;
+  return '';
+}
+
+// Disponible sur iOS et Android quand la clé publique de la plateforme est fournie.
 // - Les clés Test Store (`test_...`) ne fonctionnent qu'en debug/simulateur :
 //   expédiées dans un build release, elles font crasher le SDK natif au
 //   démarrage (cf. doc RevenueCat : jamais de Test Store key en release).
 // - En Expo Go, le SDK bascule en Preview API Mode (mocks) — aucun crash.
 export function isRevenueCatAvailable(): boolean {
-  if (Platform.OS !== 'ios' || IOS_API_KEY.length === 0) return false;
-  if (IOS_API_KEY.startsWith('test_') && !__DEV__) return false;
+  if (Platform.OS !== 'ios' && Platform.OS !== 'android') return false;
+  const key = platformKey();
+  if (key.length === 0) return false;
+  if (key.startsWith('test_') && !__DEV__) return false;
   return true;
 }
 
 export async function initRevenueCat(): Promise<void> {
   if (!isRevenueCatAvailable() || configured) return;
   if (__DEV__) Purchases.setLogLevel(LOG_LEVEL.DEBUG);
-  await Purchases.configure({ apiKey: IOS_API_KEY });
+  await Purchases.configure({ apiKey: platformKey() });
   configured = true;
 }
 
@@ -101,4 +110,44 @@ export async function purchasePackage(pkg: PurchasesPackage): Promise<boolean> {
 export async function restorePurchases(): Promise<boolean> {
   const info = await Purchases.restorePurchases();
   return typeof info.entitlements.active[PREMIUM_ENTITLEMENT_ID] !== 'undefined';
+}
+
+// Saisie d'un code promo Apple (offer codes) depuis l'app — iOS uniquement.
+// Ouvre la feuille système iOS 14+ ; retourne true si premium actif après.
+export async function presentCodeRedemption(): Promise<boolean> {
+  if (Platform.OS !== 'ios' || !isRevenueCatAvailable()) return false;
+  try {
+    await (Purchases as any).presentCodeRedemptionSheet?.();
+  } catch (e) {
+    // Annulation utilisateur : silencieuse (vérifiée juste après)
+  }
+  return hasPremiumEntitlement();
+}
+
+// ── Fin d'abonnement : date d'expiration + détection annuel ─────────────────
+// Sert à prévenir avant la fin (notif locale, sans serveur).
+
+export interface PremiumExpiry {
+  expires: Date;
+  isAnnual: boolean;
+}
+
+export async function getPremiumExpiry(): Promise<PremiumExpiry | null> {
+  if (!isRevenueCatAvailable()) return null;
+  try {
+    const info = await Purchases.getCustomerInfo();
+    const ent = info.entitlements.active[PREMIUM_ENTITLEMENT_ID] as
+      | { expirationDate?: string | null; productIdentifier?: string }
+      | undefined;
+    if (!ent?.expirationDate) return null;
+    const expires = new Date(ent.expirationDate);
+    if (Number.isNaN(expires.getTime())) return null;
+    return {
+      expires,
+      isAnnual: /annual|year/i.test(ent.productIdentifier ?? ''),
+    };
+  } catch (e) {
+    console.warn('[RC] getPremiumExpiry:', e);
+    return null;
+  }
 }

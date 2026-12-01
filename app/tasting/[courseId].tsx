@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Alert, Animated, Image, Pressable,
+  ActivityIndicator, Alert, Animated, Image, KeyboardAvoidingView, Modal, Pressable,
   ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
@@ -12,6 +12,7 @@ import { getWineSuggestions } from '@/data/wineSuggestions';
 import { Fonts } from '@/constants/fonts';
 import Mascot from '@/components/Mascot';
 import MarkdownText from '@/components/MarkdownText';
+import WineAutocomplete from '@/components/WineAutocomplete';
 import {
   createTastingSession, saveTastingBottle, completeTastingSession,
   canTasteForFree, analyzeBottleByName,
@@ -76,7 +77,9 @@ function detectRegionFromText(text: string, courseId: string): boolean {
 }
 
 export default function TastingScreen() {
-  const { courseId } = useLocalSearchParams<{ courseId: string }>();
+  const { courseId, wine } = useLocalSearchParams<{ courseId: string; wine?: string }>();
+  const prefillWine = typeof wine === 'string' ? wine.trim() : '';
+  const autoStartedRef = useRef(false);
   const router = useRouter();
   const { profile, updateProfile } = useUserStore();
 
@@ -96,6 +99,7 @@ export default function TastingScreen() {
   const [photoB64, setPhotoB64] = useState<string | null>(null);
   const [identifyLoading, setIdentifyLoading] = useState(false);
   const [bottleConfirmed, setBottleConfirmed] = useState<string | null>(null); // nom confirmé par IA
+  const [bottleAnalysis, setBottleAnalysis] = useState<BottleAnalysis | null>(null);
 
   // Partage (choix du client avant sauvegarde)
   const [shareOnWall, setShareOnWall] = useState(true);
@@ -105,6 +109,7 @@ export default function TastingScreen() {
   const [userNotes, setUserNotes] = useState('');
   const [chatHistory, setChatHistory] = useState<{ role: 'user' | 'goutte'; text: string }[]>([]);
   const [chatLoading, setChatLoading] = useState(false);
+  const [stepNotes, setStepNotes] = useState<Record<string, string>>({});
 
   // Note finale
   const [stars, setStars] = useState(0);
@@ -118,8 +123,15 @@ export default function TastingScreen() {
 
   const [editingName, setEditingName] = useState(false);
   const [editNameValue, setEditNameValue] = useState('');
+  const [manualWineVisible, setManualWineVisible] = useState(false);
+  const [manualWineValue, setManualWineValue] = useState('');
   const scrollRef = useRef<ScrollView>(null);
   const fadeAnim = useRef(new Animated.Value(0)).current;
+
+  // Vin envoyé depuis la cave : on pré-remplit et on lance directement la dégustation.
+  useEffect(() => {
+    if (prefillWine) setWineName(prefillWine);
+  }, [prefillWine]);
 
   useEffect(() => {
     checkAccess();
@@ -141,9 +153,16 @@ export default function TastingScreen() {
     try {
       const id = await createTastingSession(profile.id, courseId!, 1);
       setSessionId(id);
+      if (prefillWine && !autoStartedRef.current) {
+        autoStartedRef.current = true;
+        void startTasting(prefillWine);
+      }
     } catch (err) {
       console.error('createTastingSession error:', err);
     }
+    // Dégustation libre : pas de suggestions de vins. On passe directement à
+    // l'identification (photo d'étiquette ou saisie manuelle).
+    if (isFree && !prefillWine) setStep('identify');
   }
 
   // ── Construire le message d'intro de Goutte (validation région + note IA) ──
@@ -198,12 +217,16 @@ Verse le vin dans ton verre (rempli au tiers). Incline-le légèrement sur un fo
       const analysis = await analyzeBottleByName(name.trim(), courseId!);
       const finalName = analysis.wine_name ?? name.trim();
       setBottleConfirmed(finalName);
+      setBottleAnalysis(analysis);
+      setStepNotes({});
       const intro = await buildIntroMessage(finalName, analysis);
       setChatHistory([{ role: 'goutte', text: intro }]);
       setTastingStep(0);
       setStep('tasting');
     } catch (err: any) {
       setBottleConfirmed(name.trim());
+      setBottleAnalysis(null);
+      setStepNotes({});
       const intro = await buildIntroMessage(name.trim(), null);
       setChatHistory([{ role: 'goutte', text: intro }]);
       setTastingStep(0);
@@ -283,6 +306,7 @@ Verse le vin dans ton verre (rempli au tiers). Incline-le légèrement sur un fo
           const appellation = parts[2]?.trim() ?? '';
           setWineName(name);
           setBottleConfirmed(name);
+          setStepNotes({});
 
           // Détecter la région depuis le texte OCR
           const ocrRegionMatch = detectRegionFromText(cleanText, courseId!);
@@ -291,7 +315,17 @@ Verse le vin dans ton verre (rempli au tiers). Incline-le légèrement sur un fo
             detected_region: appellation,
           } : null;
 
-          const intro = await buildIntroMessage(name, mockAnalysis);
+          // Analyse complète par nom : sert aussi de fiche détaillée dans
+          // l'historique (région, appellation, arômes, accords, température).
+          let analysis: BottleAnalysis | null = null;
+          try {
+            analysis = await analyzeBottleByName(name, courseId!);
+            setBottleAnalysis(analysis);
+          } catch {
+            setBottleAnalysis(null);
+          }
+
+          const intro = await buildIntroMessage(name, analysis ?? mockAnalysis);
           setChatHistory([{ role: 'goutte', text: intro }]);
           setTastingStep(0);
           setStep('tasting');
@@ -315,6 +349,10 @@ Verse le vin dans ton verre (rempli au tiers). Incline-le légèrement sur un fo
     if (!userNotes.trim() || chatLoading) return;
     const msg = userNotes.trim();
     setUserNotes('');
+    if (!freeMode) {
+      const stepName = TASTING_STEPS[Math.min(tastingStep, TASTING_STEPS.length - 1)]?.name;
+      if (stepName) setStepNotes((prev) => ({ ...prev, [stepName]: msg }));
+    }
 
     const newHistory = [...chatHistory, { role: 'user' as const, text: msg }];
     setChatHistory(newHistory);
@@ -327,7 +365,7 @@ Verse le vin dans ton verre (rempli au tiers). Incline-le légèrement sur un fo
           messages: [
             {
               role: 'system',
-              content: `Tu es Goutte, le sommelier IA de Grapely — une app d'apprentissage du vin.\nVin : ${bottleConfirmed ?? 'inconnu'} | Région leçon : ${courseId ?? 'France'}.\nMODE LIBRE : l'utilisateur décrit ce qu'il veut, sans étapes imposées. Analyse ses impressions avec honnêteté (corrige si impossible pour ce vin), 1 fait pédagogique court, puis 1 question pour approfondir.\nRÈGLES : MAX 110 mots. Français. Ton chaleureux mais HONNÊTE. Ne révèle pas tout d'un coup.\nMISE EN FORME : jamais de titres avec # ou ###, gras (**) uniquement pour les noms et chiffres clés, listes courtes (3-5 puces max), 2 emojis max.`,
+              content: `Tu es Goutte, le sommelier IA de Rovinna — une app d'apprentissage du vin.\nVin : ${bottleConfirmed ?? 'inconnu'} | Région leçon : ${courseId ?? 'France'}.\nMODE LIBRE : l'utilisateur décrit ce qu'il veut, sans étapes imposées. Analyse ses impressions avec honnêteté (corrige si impossible pour ce vin), 1 fait pédagogique court, puis 1 question pour approfondir.\nRÈGLES : MAX 110 mots. Français. Ton chaleureux mais HONNÊTE. Ne révèle pas tout d'un coup.\nMISE EN FORME : jamais de titres avec # ou ###, gras (**) uniquement pour les noms et chiffres clés, listes courtes (3-5 puces max), 2 emojis max.`,
             },
             ...newHistory.map((m): ChatMessage => ({
               role: m.role === 'goutte' ? 'assistant' : 'user',
@@ -354,7 +392,7 @@ Verse le vin dans ton verre (rempli au tiers). Incline-le légèrement sur un fo
     const nextStep = currentStep?.next ? TASTING_STEPS.find(s => s.name === currentStep.next) : null;
 
     try {
-      const systemPrompt = `Tu es Goutte, le sommelier IA de Grapely — une app d'apprentissage du vin.
+      const systemPrompt = `Tu es Goutte, le sommelier IA de Rovinna — une app d'apprentissage du vin.
 
 Vin : ${bottleConfirmed ?? 'inconnu'} | Région leçon : ${courseId ?? 'France'} | ÉTAPE EN COURS : ${currentStep.name} (étape ${currentIndex + 1}/${TASTING_STEPS.length}).
 
@@ -397,6 +435,10 @@ RÈGLES ABSOLUES :
   // ── Sauvegarder ───────────────────────────────────────────────────────────
   async function handleSave() {
     if (!profile?.id) { router.replace('/(tabs)'); return; }
+    if (stars === 0) {
+      Alert.alert('Note requise', 'Choisis une note de 1 à 5 étoiles avant de sauvegarder.');
+      return;
+    }
     setSaving(true);
     try {
       // Garantir une session : si la création initiale a échoué, on la crée maintenant
@@ -418,14 +460,24 @@ RÈGLES ABSOLUES :
         .filter(m => m.role === 'goutte')
         .slice(-1)[0]?.text ?? '';
 
+      // Notes structurées par étape (Œil / Nez / Bouche) pour la fiche détaillée.
+      const stepNote = (name: string) => stepNotes[name]?.trim() || undefined;
+      const noseNotes = [stepNote('Nez'), stepNote('Agitation')].filter(Boolean).join('\n') || undefined;
+      const mouthNotes = [stepNote('Bouche'), stepNote('Finale')].filter(Boolean).join('\n') || undefined;
+
       const bottle: TastingBottle = {
         position: 1,
         photoUrl: undefined, // rempli ci-dessous si upload
         wineName: bottleConfirmed ?? undefined,
-        overallNotes: allNotes,
+        aiAnalysis: bottleAnalysis ?? undefined,
+        eyeNotes: stepNote('Œil'),
+        noseNotes,
+        mouthNotes,
+        overallNotes: allNotes.trim() || undefined,
         aiFeedback,
         stars: stars || undefined,
         comment: recapComment.trim() || undefined,
+        chatTranscript: chatHistory.length > 0 ? chatHistory : undefined,
       };
 
       // Upload sécurisé de la photo d'étiquette (si le client l'a choisi)
@@ -447,11 +499,16 @@ RÈGLES ABSOLUES :
       await triggerDropReward(profile.id);
       // Partager l'achievement dans le feed (si le client l'a choisi)
       if (shareOnWall) {
-        shareTastingFinished(bottleConfirmed ?? null, courseId || 'libre', {
+        await shareTastingFinished(bottleConfirmed ?? null, courseId || 'libre', {
           photoUrl: publicPhotoUrl,
+          stars,
+          comment: recapComment.trim() || undefined,
+          notes: allNotes.trim() || undefined,
+          sessionId: sid,
         });
       }
-      router.replace('/(tabs)');
+      // Ouvre directement la fiche complète de la dégustation
+      router.replace(`/tasting/detail/${sid}` as any);
     } catch (err) {
       Alert.alert('Erreur', 'Impossible de sauvegarder.');
     } finally {
@@ -532,6 +589,13 @@ RÈGLES ABSOLUES :
             <CameraIcon size={18} />
             <Text style={styles.photoBtnText}>J'ai une autre bouteille — scanner l'étiquette</Text>
           </Pressable>
+
+          <Pressable
+            style={{ marginTop: 16 }}
+            onPress={() => router.push('/(tabs)/profile?view=degustations' as any)}
+          >
+            <Text style={styles.linkText}>Voir mes dégustations passées →</Text>
+          </Pressable>
           <View style={{ height: 40 }} />
         </ScrollView>
       </Animated.View>
@@ -566,15 +630,15 @@ RÈGLES ABSOLUES :
           <View style={styles.identifyCard}>
             <Text style={styles.identifyTitle}>Quel vin tu dégustes ?</Text>
 
-            <TextInput
-              style={styles.identifyInput}
-              placeholder="Ex : Chablis Drouhin-Vaudon 2022"
-              placeholderTextColor="#C8B4BB"
+            <WineAutocomplete
               value={wineName}
               onChangeText={setWineName}
-              returnKeyType="done"
               onSubmitEditing={handleIdentifyByName}
+              placeholder="Ex : Chablis Drouhin-Vaudon 2022"
             />
+            <Text style={styles.identifyHint}>
+              L’annuaire Rovinna propose les vins au fil de la frappe — tu peux aussi écrire un nom libre.
+            </Text>
 
             <Pressable
               style={[styles.primaryBtn, { backgroundColor: color }, (!wineName.trim() || identifyLoading) && { opacity: 0.5 }]}
@@ -595,6 +659,22 @@ RÈGLES ABSOLUES :
               <CameraIcon size={18} />
               <Text style={styles.photoBtnText}>Scanner l'étiquette</Text>
             </Pressable>
+
+            <View style={styles.orRow}>
+              <View style={styles.orLine} /><Text style={styles.orText}>ou</Text><View style={styles.orLine} />
+            </View>
+
+            <Pressable
+              style={[styles.manualWineBtn, { flexDirection: 'row', gap: 8, justifyContent: 'center' }]}
+              onPress={() => {
+                setManualWineValue('');
+                setManualWineVisible(true);
+              }}
+              disabled={identifyLoading}
+            >
+              <PenIcon size={18} />
+              <Text style={styles.manualWineBtnText}>Écrire le nom du vin</Text>
+            </Pressable>
           </View>
           <View style={{ height: 40 }} />
         </ScrollView>
@@ -606,9 +686,14 @@ RÈGLES ABSOLUES :
   if (step === 'tasting') {
   return (
     <Animated.View style={[styles.container, { opacity: fadeAnim }]}>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior="padding"
+        keyboardVerticalOffset={0}
+      >
       {/* Header */}
       <View style={styles.chatHeader}>
-        <Pressable style={styles.navBtn} onPress={() => setStep('suggest')}>
+        <Pressable style={styles.navBtn} onPress={() => setStep(isFree ? 'identify' : 'suggest')}>
           <Text style={styles.navBtnText}>←</Text>
         </Pressable>
         <View style={{ flex: 1 }}>
@@ -755,6 +840,7 @@ RÈGLES ABSOLUES :
           <Text style={styles.saveBtnText}>Terminer la dégustation →</Text>
         </Pressable>
       </View>
+      </KeyboardAvoidingView>
     </Animated.View>
   );
   }
@@ -795,10 +881,11 @@ RÈGLES ABSOLUES :
             value={recapComment}
             onChangeText={setRecapComment}
             multiline
-            maxLength={300}
+            maxLength={600}
             autoCorrect
             spellCheck
           />
+          <Text style={styles.commentCounter}>{recapComment.length}/600</Text>
 
           {/* Choix de partage (mur + photo) */}
           <View style={styles.shareBox}>
@@ -838,7 +925,57 @@ RÈGLES ABSOLUES :
   );
   }
 
-  return null;
+  return (
+    <>
+      <Modal
+        visible={manualWineVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setManualWineVisible(false)}
+      >
+        <View style={styles.manualWineModal}>
+          <View style={styles.manualWineCard}>
+            <Text style={styles.manualWineTitle}>Nom du vin</Text>
+            <TextInput
+              style={styles.manualWineInput}
+              value={manualWineValue}
+              onChangeText={setManualWineValue}
+              placeholder="Ex : Château Margaux 2015"
+              placeholderTextColor="#9E8A8F"
+              autoFocus
+              returnKeyType="done"
+              onSubmitEditing={() => {
+                if (manualWineValue.trim()) {
+                  setManualWineVisible(false);
+                  void startTasting(manualWineValue.trim());
+                }
+              }}
+            />
+            <View style={styles.manualWineBtnRow}>
+              <Pressable
+                style={styles.manualWineCancel}
+                onPress={() => setManualWineVisible(false)}
+              >
+                <Text style={styles.manualWineCancelText}>Annuler</Text>
+              </Pressable>
+              <Pressable
+                style={styles.manualWineSubmit}
+                onPress={() => {
+                  if (manualWineValue.trim()) {
+                    setManualWineVisible(false);
+                    void startTasting(manualWineValue.trim());
+                  }
+                }}
+                disabled={!manualWineValue.trim()}
+              >
+                <Text style={styles.manualWineSubmitText}>Valider</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </>
+  );
 }
 
 // ── Styles ────────────────────────────────────────────────────────────────────
@@ -867,6 +1004,7 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border, padding: 16, gap: 10, alignSelf: 'stretch',
   },
   identifyTitle: { fontFamily: Fonts.bodyBold, fontSize: 15, color: COLORS.text },
+  identifyHint: { fontFamily: Fonts.body, fontSize: 11, color: COLORS.muted, lineHeight: 16 },
   identifyInput: {
     backgroundColor: '#FBF7F4', borderRadius: 10, borderWidth: 1.5, borderColor: COLORS.border,
     paddingHorizontal: 14, paddingVertical: 12, fontFamily: Fonts.body, fontSize: 15, color: COLORS.text,
@@ -879,6 +1017,36 @@ const styles = StyleSheet.create({
     backgroundColor: '#FBF7F4', borderWidth: 1.5, borderColor: COLORS.border,
   },
   photoBtnText: { fontFamily: Fonts.bodySemi, fontSize: 14, color: COLORS.text },
+  manualWineBtn: {
+    backgroundColor: '#fff', borderRadius: 14, borderWidth: 1.5, borderColor: COLORS.border,
+    paddingVertical: 14, paddingHorizontal: 20,
+  },
+  manualWineBtnText: { fontFamily: Fonts.bodySemi, fontSize: 14, color: COLORS.text },
+  manualWineModal: {
+    flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center',
+    alignItems: 'center', padding: 24,
+  },
+  manualWineCard: {
+    backgroundColor: '#fff', borderRadius: 20, padding: 24, width: '100%',
+    gap: 12,
+  },
+  manualWineTitle: { fontFamily: Fonts.bodyBold, fontSize: 18, color: COLORS.text },
+  manualWineInput: {
+    backgroundColor: '#FBF7F4', borderRadius: 12, borderWidth: 1.5,
+    borderColor: COLORS.border, paddingHorizontal: 14, paddingVertical: 12,
+    fontFamily: Fonts.body, fontSize: 15, color: COLORS.text,
+  },
+  manualWineBtnRow: { flexDirection: 'row', gap: 10 },
+  manualWineCancel: {
+    flex: 1, borderRadius: 12, paddingVertical: 14, alignItems: 'center',
+    backgroundColor: '#F0EDE8',
+  },
+  manualWineCancelText: { fontFamily: Fonts.bodySemi, fontSize: 14, color: COLORS.muted },
+  manualWineSubmit: {
+    flex: 2, borderRadius: 12, paddingVertical: 14, alignItems: 'center',
+    backgroundColor: '#8B0030',
+  },
+  manualWineSubmitText: { fontFamily: Fonts.bodyBold, fontSize: 14, color: '#fff' },
 
   // Suggestions
   suggestCard: {
@@ -982,6 +1150,10 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.white, borderWidth: 1.5, borderColor: COLORS.border,
     borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12,
     fontFamily: Fonts.body, fontSize: 14, color: COLORS.text,
-    minHeight: 80, maxHeight: 160, marginBottom: 6,
+    minHeight: 80, maxHeight: 160, marginBottom: 2,
+  },
+  commentCounter: {
+    fontFamily: Fonts.body, fontSize: 10, color: COLORS.muted,
+    textAlign: 'right', marginBottom: 6,
   },
 });

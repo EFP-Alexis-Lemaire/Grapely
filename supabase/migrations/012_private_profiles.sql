@@ -1,5 +1,5 @@
 -- ============================================================
--- Grapely — Migration 012 : données privées (date de naissance, majorité)
+-- Rovinna — Migration 012 : données privées (date de naissance, majorité)
 -- Table séparée de `profiles` (publique) : la date de naissance ne doit
 -- JAMAIS être lisible publiquement. RLS strict : le user ne voit que sa ligne.
 -- À appliquer : supabase db query --linked -f supabase/migrations/012_private_profiles.sql

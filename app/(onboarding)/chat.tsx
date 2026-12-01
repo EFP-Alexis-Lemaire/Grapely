@@ -10,6 +10,7 @@ import {
 import { useRouter } from 'expo-router';
 import { supabase } from '@/lib/supabase';
 import { useUserStore, WineLevel, WineStyle } from '@/store/useUserStore';
+import { LESSONS } from '@/data/lessons';
 import Mascot, { MascotMood } from '@/components/Mascot';
 
 // ── Chat script ────────────────────────────────────────────────────────────────
@@ -57,16 +58,11 @@ const STEPS: Step[] = [
     id: 'region',
     message: 'Et comme région, tu as des coups de cœur ?',
     mood: 'thinking',
-    choices: [
-      { id: 'Bourgogne', label: '🇫🇷 Bourgogne' },
-      { id: 'Bordeaux', label: '🏰 Bordeaux' },
-      { id: 'Champagne', label: '🥂 Champagne' },
-      { id: 'Alsace', label: '🌸 Alsace' },
-      { id: 'Rhône', label: '☀️ Vallée du Rhône' },
-      { id: 'Italie', label: '🇮🇹 Italie' },
-      { id: 'Espagne', label: '🇪🇸 Espagne' },
-      { id: 'Nouveau Monde', label: '🌎 Nouveau Monde' },
-    ],
+    // Synchronisé avec les leçons : toutes les régions enseignées
+    choices: LESSONS.filter((l) => !l.isFoundation).map((l) => ({
+      id: l.title,
+      label: `${l.emoji} ${l.title}`,
+    })),
     multi: true,
   },
 ];

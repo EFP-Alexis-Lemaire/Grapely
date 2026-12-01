@@ -1,5 +1,5 @@
 -- ============================================================
--- Grapely — Migration 003 : premium, progression leçons, avatar
+-- Rovinna — Migration 003 : premium, progression leçons, avatar
 -- À exécuter dans : Supabase Dashboard → SQL Editor
 -- ============================================================
 

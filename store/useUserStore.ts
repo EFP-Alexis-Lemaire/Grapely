@@ -28,6 +28,9 @@ export interface UserProfile {
   currentLessonId?: string;
   lessonsCompleted: string[];
   isPremium: boolean;
+  isAdmin?: boolean;
+  banned?: boolean;
+  restrictedUntil?: string | null;
   lessonProgress: Record<string, LessonProgress>;
   examBadges: Record<string, { stars: number; passed: boolean; date: string }>;
 }

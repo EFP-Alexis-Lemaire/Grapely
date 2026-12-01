@@ -1,5 +1,5 @@
 -- ============================================================
--- Grapely — Migration 006 : système de dégustation
+-- Rovinna — Migration 006 : système de dégustation
 -- À exécuter dans : Supabase Dashboard → SQL Editor
 -- ============================================================
 

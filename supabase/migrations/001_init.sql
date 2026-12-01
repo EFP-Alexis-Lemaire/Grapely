@@ -1,5 +1,5 @@
 -- ============================================================
--- Grapely — Migration 001 : schéma initial
+-- Rovinna — Migration 001 : schéma initial
 -- À exécuter dans : Supabase Dashboard → SQL Editor
 -- ============================================================
 

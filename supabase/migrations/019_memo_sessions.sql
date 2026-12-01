@@ -1,5 +1,5 @@
 -- ============================================================
--- Grapely — Migration 019 : historique des sessions mémo
+-- Rovinna — Migration 019 : historique des sessions mémo
 -- Une ligne par session terminée (pour le graphique 7 jours).
 -- À appliquer : supabase db query --linked -f supabase/migrations/019_memo_sessions.sql
 -- ============================================================

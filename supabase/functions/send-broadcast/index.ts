@@ -1,5 +1,5 @@
 // ============================================================
-// Grapely — send-broadcast : envoi admin (commercial, événement)
+// Rovinna — send-broadcast : envoi admin (commercial, événement)
 // Protégé par ADMIN_NOTIFY_SECRET (jamais dans l'app).
 // N'envoie qu'aux utilisateurs avec push_token + préférence activée.
 //
@@ -53,25 +53,26 @@ serve(async (req) => {
     const type = body.type === 'event_new' ? 'event_new' : 'commercial';
 
     const admin = createClient(SUPABASE_URL, SERVICE_KEY);
-    let query = admin
-      .from('profiles')
-      .select('push_token, notif_prefs, is_premium')
-      .not('push_token', 'is', null)
-      .limit(5000);
-    if (audience === 'premium') query = query.eq('is_premium', true);
-    if (audience === 'free') query = query.eq('is_premium', false);
+    const [{ data: toks, error: tokErr }, { data: profs, error: profErr }] = await Promise.all([
+      admin.from('push_tokens').select('user_id, token').limit(10000),
+      admin.from('profiles').select('id, notif_prefs, is_premium'),
+    ]);
+    if (tokErr) throw tokErr;
+    if (profErr) throw profErr;
 
-    const { data, error } = await query;
-    if (error) throw error;
-
-    const targets = (data ?? []).filter(
-      (p: any) => p.push_token && (p.notif_prefs?.[type] ?? true)
-    );
+    const byId = new Map((profs ?? []).map((p: any) => [p.id, p]));
+    const targets = ((toks ?? []) as any[]).filter((t) => {
+      const p = byId.get(t.user_id);
+      if (!p) return false;
+      if (audience === 'premium' && !p.is_premium) return false;
+      if (audience === 'free' && p.is_premium) return false;
+      return p.notif_prefs?.[type] ?? true;
+    });
 
     let sent = 0;
     for (let i = 0; i < targets.length; i += 100) {
-      const chunk = targets.slice(i, i + 100).map((p: any) => ({
-        to: p.push_token,
+      const chunk = targets.slice(i, i + 100).map((t: any) => ({
+        to: t.token,
         title,
         body: message,
         sound: 'default' as const,

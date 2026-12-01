@@ -1,5 +1,5 @@
 -- ============================================================
--- Grapely — Migration 013 : feed social (posts, commentaires, amis)
+-- Rovinna — Migration 013 : feed social (posts, commentaires, amis)
 -- Posts auto (leçon / examen / dégustation) + posts manuels,
 -- commentaires avec réponses (parent_id), mentions @pseudo.
 -- Visibilité : soi-même + amis acceptés uniquement.

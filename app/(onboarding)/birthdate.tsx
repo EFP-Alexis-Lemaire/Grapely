@@ -138,7 +138,7 @@ export default function BirthdateScreen() {
 
         <Text style={styles.title}>Quel âge as-tu ?</Text>
         <Text style={styles.subtitle}>
-          Grapely parle de vin : l'app est réservée aux personnes majeures. Ta date
+          Rovinna parle de vin : l'app est réservée aux personnes majeures. Ta date
           de naissance reste privée et n'est demandée qu'une seule fois.
         </Text>
 
@@ -192,7 +192,7 @@ export default function BirthdateScreen() {
           <View style={styles.minorBox}>
             <Text style={styles.minorTitle}>Accès réservé aux majeurs 🔞</Text>
             <Text style={styles.minorText}>
-              Grapely est réservée aux personnes majeures autorisées à consulter du
+              Rovinna est réservée aux personnes majeures autorisées à consulter du
               contenu lié à l'alcool dans leur pays. Reviens nous voir plus tard !
             </Text>
             <Pressable style={styles.logoutBtn} onPress={handleLogout}>

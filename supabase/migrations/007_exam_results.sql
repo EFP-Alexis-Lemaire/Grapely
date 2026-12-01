@@ -1,5 +1,5 @@
 -- ============================================================
--- Grapely — Migration 007 : résultats d'examens + badges
+-- Rovinna — Migration 007 : résultats d'examens + badges
 -- À exécuter dans : Supabase Dashboard → SQL Editor
 -- ============================================================
 

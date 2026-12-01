@@ -271,6 +271,16 @@ export function LogoutIcon(props: IconProps) {
   );
 }
 
+export function TrashIcon(props: IconProps) {
+  const { size, color } = base(props);
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M4.5 6.5H19.5M9.5 6V4.5C9.5 3.9 10 3.5 10.5 3.5H13.5C14 3.5 14.5 3.9 14.5 4.5V6M6.5 6.5L7.4 20C7.4 20.8 8.1 21.5 9 21.5H15C15.9 21.5 16.6 20.8 16.6 20L17.5 6.5" stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
+      <Path d="M10 10.5V17M14 10.5V17" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
 export function ChartIcon(props: IconProps) {
   const { size, color } = base(props);
   return (
@@ -286,6 +296,29 @@ export function HeartIcon(props: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path d="M12 20.5C7 16.5 3.5 13.3 3.5 9.5C3.5 7 5.5 5 8 5C9.7 5 11.1 5.9 12 7.2C12.9 5.9 14.3 5 16 5C18.5 5 20.5 7 20.5 9.5C20.5 13.3 17 16.5 12 20.5Z" stroke={color} strokeWidth={1.8} strokeLinejoin="round" />
+    </Svg>
+  );
+}
+
+export function FriendsIcon(props: IconProps) {
+  const { size, color } = base(props);
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Circle cx={9} cy={8} r={3.2} stroke={color} strokeWidth={1.8} />
+      <Path d="M3.5 19C3.5 16.2 6 14 9 14C12 14 14.5 16.2 14.5 19" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+      <Circle cx={16.5} cy={9} r={2.6} stroke={color} strokeWidth={1.8} />
+      <Path d="M16 14.2C18.6 14.2 20.5 16 20.5 18.5" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+export function SettingsIcon(props: IconProps) {
+  const { size, color } = base(props);
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M4 7H16M18.5 7H20M4 17H10M12.5 17H20" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+      <Circle cx={17.2} cy={7} r={2} stroke={color} strokeWidth={1.8} />
+      <Circle cx={11.2} cy={17} r={2} stroke={color} strokeWidth={1.8} />
     </Svg>
   );
 }

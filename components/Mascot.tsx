@@ -17,7 +17,7 @@ interface MascotProps {
 }
 
 /**
- * Grapely mascot — a friendly wine drop character.
+ * Rovinna mascot — a friendly wine drop character.
  * Reusable anywhere: onboarding, chat bubbles, achievements, etc.
  */
 export default function Mascot({ size = 120, mood = 'happy' }: MascotProps) {

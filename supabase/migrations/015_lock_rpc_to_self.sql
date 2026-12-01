@@ -1,5 +1,5 @@
 -- ============================================================
--- Grapely — Migration 015 : verrouiller les RPC au seul appelant
+-- Rovinna — Migration 015 : verrouiller les RPC au seul appelant
 -- add_xp, increment_free_tastings, award_drop, check_drops_expiry
 -- étaient appelables pour N'IMPORTE QUEL user_id (triche XP,
 -- gouttes offertes, compteurs d'autrui modifiés).

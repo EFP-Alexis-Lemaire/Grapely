@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { moderateText } from '@/lib/moderation';
 
 export type PostType = 'lesson' | 'exam' | 'tasting' | 'manual' | 'streak';
 
@@ -61,20 +62,35 @@ export async function resolveMentionIds(usernames: string[]): Promise<string[]> 
 // ── Lecture du feed (moi + amis acceptés, RLS) ───────────────────────────────
 
 export async function fetchFeed(): Promise<FeedPost[]> {
+  const { data: { user } } = await supabase.auth.getUser();
+  // Utilisateurs bloqués : aucun de leurs contenus ne remonte
+  let blocked = new Set<string>();
+  if (user) {
+    try {
+      const { data: rows } = await supabase
+        .from('blocks')
+        .select('blocked_id')
+        .eq('blocker_id', user.id);
+      blocked = new Set(((rows ?? []) as any[]).map((r) => r.blocked_id as string));
+    } catch (_) {}
+  }
+
   const { data: posts, error } = await supabase
     .from('posts')
     .select('*')
+    .eq('is_hidden', false)
     .order('created_at', { ascending: false })
     .limit(POST_LIMIT);
   if (error) throw error;
-  if (!posts || posts.length === 0) return [];
+  const visiblePosts = (posts ?? []).filter((p: any) => !blocked.has(p.user_id as string));
+  if (visiblePosts.length === 0) return [];
 
-  const postIds = posts.map((p: any) => p.id as string);
-  const authorIds = [...new Set(posts.map((p: any) => p.user_id as string))];
+  const postIds = visiblePosts.map((p: any) => p.id as string);
+  const authorIds = [...new Set(visiblePosts.map((p: any) => p.user_id as string))];
 
   const [{ data: profiles }, { data: comments }] = await Promise.all([
     supabase.from('profiles').select('id, username, avatar_url').in('id', authorIds),
-    supabase.from('post_comments').select('*').in('post_id', postIds).order('created_at', { ascending: true }),
+    supabase.from('post_comments').select('*').in('post_id', postIds).eq('is_hidden', false).order('created_at', { ascending: true }),
   ]);
 
   const profileMap = new Map<string, FeedAuthor>();
@@ -93,6 +109,7 @@ export async function fetchFeed(): Promise<FeedPost[]> {
 
   const commentsByPost = new Map<string, FeedComment[]>();
   (comments ?? []).forEach((c: any) => {
+    if (blocked.has(c.user_id as string)) return; // auteur bloqué : masqué
     const list = commentsByPost.get(c.post_id) ?? [];
     list.push({
       id: c.id,
@@ -107,7 +124,7 @@ export async function fetchFeed(): Promise<FeedPost[]> {
     commentsByPost.set(c.post_id, list);
   });
 
-  return posts.map((p: any): FeedPost => ({
+  return visiblePosts.map((p: any): FeedPost => ({
     id: p.id,
     user_id: p.user_id,
     type: p.type,
@@ -126,12 +143,25 @@ export async function fetchFeed(): Promise<FeedPost[]> {
 export async function publishManualPost(body: string, photoUrl?: string | null): Promise<void> {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error('Non connecté');
-  const mentioned_user_ids = await resolveMentionIds(extractMentionUsernames(body));
+  const clean = body.trim();
+  if (!clean && !photoUrl) throw new Error('Rien à publier.');
+  const { data: prof } = await supabase.from('profiles').select('banned, restricted_until').eq('id', user.id).maybeSingle();
+  if (prof?.banned) throw new Error('Ton compte a été suspendu. Tu ne peux plus publier ni commenter. Contestation : https://www.rovinna.be/support');
+  if (prof?.restricted_until && new Date(prof.restricted_until) > new Date()) {
+    throw new Error("Ton compte est restreint jusqu'au " + new Date(prof.restricted_until).toLocaleDateString('fr-FR') + ". Contestation : https://www.rovinna.be/support");
+  }
+  // Modération IA (bloquant, message générique anti-contournement)
+  if (clean) {
+    const verdict = await moderateText(clean);
+    if (!verdict.allowed) throw new Error('MODERATED');
+  }
+  const { data: { user: _u } } = await supabase.auth.getUser();
+  const mentioned_user_ids = (await resolveMentionIds(extractMentionUsernames(body))).filter((id) => id !== _u?.id);
   const { data: inserted, error } = await supabase.from('posts').insert({
     user_id: user.id,
     type: 'manual',
     title: 'a partagé quelque chose',
-    body: body.trim(),
+    body: clean || 'a partagé une photo',
     metadata: photoUrl ? { photo_url: photoUrl } : null,
     mentioned_user_ids,
   }).select('id').single();
@@ -168,7 +198,7 @@ async function notifyFriends(action: string, payload: Record<string, unknown>) {
 // ── Posts automatiques (fire-and-forget, ne jamais casser le flow) ──────────
 
 async function insertAutoPost(post: {
-  type: PostType; title: string; body?: string; metadata?: Record<string, any>;
+  type: PostType; title: string; body?: string; metadata?: Record<string, any>; preview?: string;
 }) {
   try {
     const { data: { user } } = await supabase.auth.getUser();
@@ -185,7 +215,7 @@ async function insertAutoPost(post: {
     void notifyFriends('friend_post', {
       post_id: (inserted as any).id as string,
       title: post.title,
-      preview: (post.body ?? '').slice(0, 120),
+      preview: (post.preview ?? post.body ?? '').slice(0, 120),
     });
   } catch (_) {}
 }
@@ -211,17 +241,34 @@ export function shareExamPassed(courseTitle: string, courseId: string, stars: nu
 export function shareTastingFinished(
   wineName: string | null,
   courseId: string,
-  opts?: { photoUrl?: string | null }
-) {
-  void insertAutoPost({
+  opts?: {
+    photoUrl?: string | null;
+    stars?: number;
+    comment?: string | null;
+    notes?: string | null;
+    sessionId?: string | null;
+  }
+): Promise<void> {
+  const stars = Math.max(0, Math.min(5, Math.round(opts?.stars ?? 0)));
+  // Le commentaire final est prioritaire ; à défaut, on garde les notes de dégustation.
+  const note = (opts?.comment?.trim() || opts?.notes?.trim() || '').slice(0, 600);
+  const preview = [
+    stars > 0 ? `Note : ${stars}/5` : null,
+    note ? `« ${note} »` : null,
+  ].filter(Boolean).join(' — ');
+  return insertAutoPost({
     type: 'tasting',
     title: wineName
       ? `a dégusté « ${wineName} »`
       : 'a terminé une dégustation',
     body: 'Voir sa dégustation dans l\'onglet Dégustations 🍷',
+    preview: preview || undefined,
     metadata: {
       lesson_id: courseId,
       wine_name: wineName,
+      ...(stars > 0 ? { stars } : {}),
+      ...(note ? { note } : {}),
+      ...(opts?.sessionId ? { session_id: opts.sessionId } : {}),
       ...(opts?.photoUrl ? { photo_url: opts.photoUrl } : {}),
     },
   });
@@ -242,7 +289,17 @@ export function shareStreakMilestone(days: number) {
 export async function publishComment(postId: string, body: string, parentId: string | null = null): Promise<void> {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error('Non connecté');
-  const mentioned_user_ids = await resolveMentionIds(extractMentionUsernames(body));
+  const clean = body.trim();
+  if (!clean) throw new Error('Commentaire vide.');
+  const { data: prof } = await supabase.from('profiles').select('banned, restricted_until').eq('id', user.id).maybeSingle();
+  if (prof?.banned) throw new Error('Ton compte a été suspendu. Tu ne peux plus publier ni commenter. Contestation : https://www.rovinna.be/support');
+  if (prof?.restricted_until && new Date(prof.restricted_until) > new Date()) {
+    throw new Error("Ton compte est restreint jusqu'au " + new Date(prof.restricted_until).toLocaleDateString('fr-FR') + ". Contestation : https://www.rovinna.be/support");
+  }
+  // Modération IA (bloquant)
+  const verdict = await moderateText(clean);
+  if (!verdict.allowed) throw new Error('MODERATED');
+  const mentioned_user_ids = (await resolveMentionIds(extractMentionUsernames(clean))).filter((id) => id !== user.id);
   const { error } = await supabase.from('post_comments').insert({
     post_id: postId,
     user_id: user.id,

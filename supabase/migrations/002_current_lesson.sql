@@ -1,5 +1,5 @@
 -- ============================================================
--- Grapely — Migration 002 : leçon active sur le profil
+-- Rovinna — Migration 002 : leçon active sur le profil
 -- À exécuter dans : Supabase Dashboard → SQL Editor
 -- ============================================================
 

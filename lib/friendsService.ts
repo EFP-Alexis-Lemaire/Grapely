@@ -7,6 +7,8 @@ export interface Friend {
   username: string;
   wineLevel?: string;
   xp?: number;
+  avatarUrl?: string | null;
+  streak?: number;
 }
 
 export interface FriendshipRow {
@@ -35,7 +37,7 @@ async function hydrateFriends(ids: string[]): Promise<Friend[]> {
   if (ids.length === 0) return [];
   const { data, error } = await supabase
     .from('profiles')
-    .select('id, username, wine_level, xp')
+    .select('id, username, wine_level, xp, avatar_url, streak')
     .in('id', ids);
   if (error) throw error;
   return ((data ?? []) as any[]).map((p) => ({
@@ -43,6 +45,8 @@ async function hydrateFriends(ids: string[]): Promise<Friend[]> {
     username: p.username ?? '...',
     wineLevel: p.wine_level,
     xp: p.xp,
+    avatarUrl: p.avatar_url ?? null,
+    streak: p.streak ?? 0,
   }));
 }
 
@@ -79,7 +83,7 @@ export async function searchByUsername(query: string, me: string): Promise<Frien
   if (q.length < 2) return [];
   const { data, error } = await supabase
     .from('profiles')
-    .select('id, username, wine_level, xp')
+    .select('id, username, wine_level, xp, avatar_url, streak')
     .ilike('username', `%${q}%`)
     .neq('id', me)
     .not('username', 'is', null)
@@ -90,10 +94,20 @@ export async function searchByUsername(query: string, me: string): Promise<Frien
     username: p.username,
     wineLevel: p.wine_level,
     xp: p.xp,
+    avatarUrl: p.avatar_url ?? null,
+    streak: p.streak ?? 0,
   }));
 }
 
 // ── Actions ─────────────────────────────────────────────────────────────────
+
+async function notifyFriend(action: string, payload: Record<string, unknown>) {
+  try {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) return;
+    await supabase.functions.invoke('notify-friends', { body: { action, ...payload } });
+  } catch (_) {}
+}
 
 export async function sendRequest(me: string, addresseeId: string): Promise<void> {
   // Anti-doublon (les 2 sens) — la contrainte unique ne couvre qu'un sens
@@ -110,14 +124,22 @@ export async function sendRequest(me: string, addresseeId: string): Promise<void
     status: 'pending',
   });
   if (error) throw error;
+  void notifyFriend('friend_request', { to_user_id: addresseeId });
 }
 
 export async function acceptRequest(friendshipId: string): Promise<void> {
+  // Récupérer le demandeur pour le notifier
+  const { data: row } = await supabase
+    .from('friendships')
+    .select('requester_id')
+    .eq('id', friendshipId)
+    .maybeSingle();
   const { error } = await supabase
     .from('friendships')
     .update({ status: 'accepted' })
     .eq('id', friendshipId);
   if (error) throw error;
+  if (row?.requester_id) void notifyFriend('friend_accepted', { to_user_id: row.requester_id });
 }
 
 export async function declineRequest(friendshipId: string): Promise<void> {
@@ -134,5 +156,44 @@ export async function removeFriend(me: string, friendId: string): Promise<void> 
   );
   if (!rel) return;
   const { error } = await supabase.from('friendships').delete().eq('id', rel.id);
+  if (error) throw error;
+}
+
+// ── Blocage ─────────────────────────────────────────────────────────────────
+// Bloquer = ne plus voir aucun contenu de la personne + couper l'amitié.
+// Débloquer = simple suppression de la ligne.
+
+export async function fetchBlockedIds(me: string): Promise<string[]> {
+  const { data, error } = await supabase
+    .from('blocks')
+    .select('blocked_id')
+    .eq('blocker_id', me);
+  if (error) throw error;
+  return ((data ?? []) as any[]).map((r) => r.blocked_id as string);
+}
+
+export async function fetchBlockedUsers(me: string): Promise<Friend[]> {
+  const ids = await fetchBlockedIds(me);
+  return hydrateFriends(ids);
+}
+
+export async function blockUser(me: string, userId: string): Promise<void> {
+  if (me === userId) return;
+  // Couper l'amitié éventuelle dans les 2 sens
+  await removeFriend(me, userId).catch(() => {});
+  const { error } = await supabase.from('blocks').insert({
+    blocker_id: me,
+    blocked_id: userId,
+  });
+  // Déjà bloqué → rien à faire
+  if (error && (error as any).code !== '23505') throw error;
+}
+
+export async function unblockUser(me: string, userId: string): Promise<void> {
+  const { error } = await supabase
+    .from('blocks')
+    .delete()
+    .eq('blocker_id', me)
+    .eq('blocked_id', userId);
   if (error) throw error;
 }

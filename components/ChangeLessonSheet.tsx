@@ -5,9 +5,8 @@ import {
 } from 'react-native';
 import { supabase } from '@/lib/supabase';
 import { useUserStore } from '@/store/useUserStore';
-import { useRouter } from 'expo-router';
 import {
-  getLessonsByCountry, DIFFICULTY_LABELS, isLessonFree,
+  getLessonsByCountry, DIFFICULTY_LABELS,
   type LessonCountry,
 } from '@/data/lessons';
 import { courseActivityCount } from '@/data/courses';
@@ -16,7 +15,7 @@ import { Fonts } from '@/constants/fonts';
 const COUNTRY_FLAGS: Record<LessonCountry, string> = {
   fondation: '🎓', france: '🇫🇷', italie: '🇮🇹',
   espagne: '🇪🇸', portugal: '🇵🇹', allemagne: '🇩🇪',
-  usa: '🇺🇸', nouveau_monde: '🌎',
+  usa: '🇺🇸', argentine: '🇦🇷', australie: '🇦🇺', hongrie: '🇭🇺', grece: '🇬🇷', georgie: '🇬🇪',
 };
 
 const C = { bg: '#FBF7F4', text: '#1A0008', muted: '#9E8A8F', border: '#E8D5DB', white: '#fff', wine: '#8B0030' };
@@ -24,9 +23,7 @@ const C = { bg: '#FBF7F4', text: '#1A0008', muted: '#9E8A8F', border: '#E8D5DB',
 interface Props { visible: boolean; onClose: () => void; }
 
 export default function ChangeLessonSheet({ visible, onClose }: Props) {
-  const router = useRouter();
   const { profile, updateProfile } = useUserStore();
-  const isPremium = profile?.isPremium ?? false;
   const [selected, setSelected] = useState<string | null>(profile?.currentLessonId ?? null);
   const [saving, setSaving] = useState(false);
   const [openCountries, setOpenCountries] = useState<Set<LessonCountry>>(new Set(['fondation', 'france']));
@@ -118,19 +115,11 @@ export default function ChangeLessonSheet({ visible, onClose }: Props) {
                   const examBadge  = profile?.examBadges?.[lesson.id] as any;
                   const progress   = currentProgress[lesson.id];
                   const pct        = isDone ? 100 : progress ? Math.min(100, Math.round((progress.step / courseActivityCount(lesson.id)) * 100)) : 0;
-                  // Verrou Premium : les gratuits ne sélectionnent que les leçons gratuites
-                  const locked = lesson.available && !isPremium && !isLessonFree(lesson.id);
 
                   return (
                     <Pressable
                       key={lesson.id}
-                      onPress={
-                        !lesson.available
-                          ? undefined
-                          : locked
-                            ? () => { onClose(); router.push('/premium' as any); }
-                            : () => setSelected(lesson.id)
-                      }
+                      onPress={!lesson.available ? undefined : () => setSelected(lesson.id)}
                       style={({ pressed }) => [
                         S.row,
                         isSel && { borderColor: lesson.color, backgroundColor: lesson.colorLight, borderWidth: 2 },
@@ -144,11 +133,6 @@ export default function ChangeLessonSheet({ visible, onClose }: Props) {
                           <Text style={[S.rowTitle, !lesson.available && S.rowTitleMuted]} numberOfLines={1}>
                             {lesson.title}
                           </Text>
-                          {locked && (
-                            <View style={[S.pill, { backgroundColor: '#C0A060' }]}>
-                              <Text style={S.pillText}>Premium</Text>
-                            </View>
-                          )}
                           {isActive && (
                             <View style={[S.pill, { backgroundColor: lesson.color }]}>
                               <Text style={S.pillText}>En cours</Text>
@@ -158,12 +142,10 @@ export default function ChangeLessonSheet({ visible, onClose }: Props) {
                         <Text style={S.rowSub}>
                           {!lesson.available
                             ? 'Bientôt disponible'
-                            : locked
-                              ? 'Réservé Premium →'
-                              : examBadge
-                                ? `${'★'.repeat(examBadge.stars)}${'☆'.repeat(5 - examBadge.stars)}`
-                                : isDone ? 'Leçon terminée'
-                                : DIFFICULTY_LABELS[lesson.difficulty]}
+                            : examBadge
+                              ? `${'★'.repeat(examBadge.stars)}${'☆'.repeat(5 - examBadge.stars)}`
+                              : isDone ? 'Leçon terminée'
+                              : DIFFICULTY_LABELS[lesson.difficulty]}
                         </Text>
                         {lesson.available && pct > 0 && (
                           <View style={S.progressBar}>

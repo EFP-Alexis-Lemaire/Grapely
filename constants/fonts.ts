@@ -1,5 +1,5 @@
 /**
- * Grapely typography tokens
+ * Rovinna typography tokens
  * Cormorant Garamond — titres élégants, esprit vin / luxe sobre
  * Inter               — corps de texte, lisibilité maximale
  */

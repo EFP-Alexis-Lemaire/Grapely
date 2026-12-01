@@ -1,6 +1,7 @@
 import { supabase } from '@/lib/supabase';
 import { useUserStore } from '@/store/useUserStore';
 import { shareStreakMilestone } from '@/lib/feedService';
+import { scheduleDropsReminder, scheduleStreakDanger } from '@/lib/notifications';
 
 // ── Paliers de série fêtés (jours consécutifs) ──────────────────────────────
 
@@ -35,11 +36,24 @@ export async function awardDrop(userId: string): Promise<{ gained: number; total
 export async function triggerDropReward(userId: string): Promise<void> {
   try {
     const { gained, total } = await awardDrop(userId);
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     const store = useUserStore.getState();
+    // L'activité vient d'avoir lieu : on met à jour la date locale pour que
+    // les rappels "série en danger / gouttes" ne se replanifient pas à tort.
+    store.updateProfile({ lastActivityDate: todayStr });
     if (gained > 0) {
-      store.updateProfile({ drops: total });
+      store.updateProfile({ drops: total, lastActivityDate: todayStr });
       store.showDropAnim(total);
     }
+    // Annule/reprogramme les rappels locaux immédiatement, même si l'utilisateur
+    // ne repasse pas par l'accueil (les notifs étaient peut-être déjà planifiées).
+    try {
+      const expiry = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      expiry.setDate(expiry.getDate() + 2);
+      void scheduleDropsReminder(expiry);
+      void scheduleStreakDanger(true, useUserStore.getState().profile?.streak ?? 0);
+    } catch (_) {}
     // Paliers de série (même sans goutte gagnée : la série a pu monter)
     try {
       const { data: prof } = await supabase
@@ -57,9 +71,9 @@ export async function triggerDropReward(userId: string): Promise<void> {
           .update({ streak_milestones: updated })
           .eq('id', userId);
         newly.forEach((m) => shareStreakMilestone(m));
-        store.updateProfile({ streak, streakMilestones: updated });
+        store.updateProfile({ streak, streakMilestones: updated, lastActivityDate: todayStr });
       } else if (typeof streak === 'number') {
-        store.updateProfile({ streak });
+        store.updateProfile({ streak, lastActivityDate: todayStr });
       }
     } catch (_) {}
   } catch (err) {

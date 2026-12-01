@@ -15,6 +15,11 @@ export interface BottleAnalysis {
   food_pairings: string[];
 }
 
+export interface TastingChatMessage {
+  role: 'user' | 'goutte';
+  text: string;
+}
+
 export interface TastingBottle {
   id?: string;
   position: number;
@@ -29,6 +34,7 @@ export interface TastingBottle {
   stars?: number;
   buyAgain?: boolean;
   comment?: string;
+  chatTranscript?: TastingChatMessage[];
 }
 
 // ── Appel direct OpenAI : analyser une photo ──────────────────────────────────
@@ -105,7 +111,7 @@ export async function getSommelierFeedback(params: {
     ? `Vin : ${params.aiAnalysis.wine_name ?? params.wineName}, Appellation : ${params.aiAnalysis.detected_appellation ?? 'inconnue'}, Arômes attendus : ${(params.aiAnalysis.expected_aromas ?? []).join(', ')}`
     : `Vin : ${params.wineName ?? 'non identifié'}`;
 
-  const systemPrompt = `Tu es Goutte, le sommelier IA de Grapely. Tu guides avec bienveillance et pédagogie.
+  const systemPrompt = `Tu es Goutte, le sommelier IA de Rovinna. Tu guides avec bienveillance et pédagogie.
 Contexte : ${region}. ${wineInfo}
 Réponds en français, max 150 mots, encourage et explique simplement.`;
 
@@ -222,24 +228,47 @@ export async function saveTastingBottle(
     stars: bottle.stars ?? null,
     buy_again: bottle.buyAgain ?? null,
     comment: bottle.comment ?? null,
+    chat_transcript: bottle.chatTranscript && bottle.chatTranscript.length > 0
+      ? bottle.chatTranscript
+      : null,
   };
+  // Migration 031 pas encore appliquée : on sauvegarde quand même le reste.
+  const isMissingTranscriptColumn = (message?: string) =>
+    !!message && /chat_transcript/i.test(message);
 
   if (bottle.id) {
-    const { error } = await supabase
+    let { error } = await supabase
       .from('tasting_bottles')
       .update(payload)
       .eq('id', bottle.id);
+    if (error && isMissingTranscriptColumn(error.message)) {
+      console.warn('[tasting] colonne chat_transcript absente (appliquer 031_tasting_transcript.sql)');
+      const { chat_transcript: _dropped, ...legacy } = payload;
+      ({ error } = await supabase
+        .from('tasting_bottles')
+        .update(legacy)
+        .eq('id', bottle.id));
+    }
     if (error) throw error;
     return bottle.id;
   }
 
-  const { data, error } = await supabase
+  let result = await supabase
     .from('tasting_bottles')
     .insert(payload)
     .select('id')
     .single();
-  if (error) throw error;
-  return data.id;
+  if (result.error && isMissingTranscriptColumn(result.error.message)) {
+    console.warn('[tasting] colonne chat_transcript absente (appliquer 031_tasting_transcript.sql)');
+    const { chat_transcript: _dropped, ...legacy } = payload;
+    result = await supabase
+      .from('tasting_bottles')
+      .insert(legacy)
+      .select('id')
+      .single();
+  }
+  if (result.error) throw result.error;
+  return result.data.id;
 }
 
 // ── Compléter la session + incrémenter compteur free ─────────────────────────
@@ -257,6 +286,51 @@ export async function completeTastingSession(
   if (isFirstFree) {
     await supabase.rpc('increment_free_tastings', { p_user_id: userId });
   }
+}
+
+// ── Ajout rapide d'un vin déjà dégusté (sans leçon) ──────────────────────────
+// Crée une session "libre" complétée avec une seule bouteille notée.
+export async function quickAddTastedWine(
+  userId: string,
+  wineName: string,
+  stars: number,
+  comment?: string
+): Promise<string> {
+  const sessionId = await createTastingSession(userId, 'libre', 1);
+  await saveTastingBottle(sessionId, userId, {
+    position: 1,
+    wineName,
+    stars,
+    comment: comment ?? undefined,
+  });
+  await completeTastingSession(sessionId, userId, false);
+  return sessionId;
+}
+
+// ── Ajout rapide d'un vin dans la cave (sans photo) ───────────────────────────
+export async function quickAddToCave(
+  userId: string,
+  wineName: string,
+  opts?: { color?: string | null; region?: string | null; stars?: number; comment?: string; quantity?: number }
+): Promise<void> {
+  const qty = Math.max(1, opts?.quantity ?? 1);
+  const { data: sess, error: se } = await supabase
+    .from('tasting_sessions')
+    .insert({ user_id: userId, course_id: 'manual', bottle_count: qty, status: 'completed' })
+    .select('id').single();
+  if (se) throw se;
+  const { error: be } = await supabase.from('tasting_bottles').insert({
+    session_id: sess.id,
+    user_id: userId,
+    position: 1,
+    wine_name: wineName,
+    wine_color: opts?.color || null,
+    wine_region: opts?.region || null,
+    stars: opts?.stars ?? null,
+    comment: opts?.comment ?? null,
+    quantity: qty,
+  });
+  if (be) throw be;
 }
 
 // ── Vérifier si le user peut faire une dégustation gratuite ──────────────────

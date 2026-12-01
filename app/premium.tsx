@@ -10,15 +10,13 @@ import {
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import * as WebBrowser from 'expo-web-browser';
-import * as Linking from 'expo-linking';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useUserStore } from '@/store/useUserStore';
-import { supabase } from '@/lib/supabase';
 import {
   findPackage,
   getDefaultOffering,
   isRevenueCatAvailable,
+  presentCodeRedemption,
   purchasePackage,
   restorePurchases,
 } from '@/lib/revenuecat';
@@ -26,20 +24,13 @@ import type { PurchasesOffering } from 'react-native-purchases';
 import Mascot from '@/components/Mascot';
 import { Fonts } from '@/constants/fonts';
 
-const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL!;
-const SUPABASE_ANON = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY!;
-const PRICE_MONTHLY = process.env.EXPO_PUBLIC_STRIPE_PRICE_MONTHLY!;
-const PRICE_YEARLY  = process.env.EXPO_PUBLIC_STRIPE_PRICE_YEARLY!;
-
 type Plan = 'monthly' | 'yearly';
 
 const FEATURES = [
-  { icon: '📚', title: 'Toutes les leçons',         desc: 'Bourgogne, Bordeaux, Champagne, Alsace et toutes les futures régions' },
-  { icon: '🍷', title: 'Dégustations illimitées',    desc: 'Guidées par Goutte IA — analysez autant de bouteilles que vous voulez' },
-  { icon: '🤖', title: 'Sommelier IA privé',         desc: 'Conseils personnalisés, photos de bouteilles, accords mets-vins illimités' },
-  { icon: '🎓', title: 'Examens & badges',           desc: 'Validez votre niveau sur chaque région et partagez vos badges' },
-  { icon: '📊', title: 'Statistiques avancées',      desc: 'Suivez votre progression et vos dégustations dans votre cave' },
-  { icon: '🔁', title: 'Mémos illimités',            desc: 'Répétition espacée sur toutes les régions apprises' },
+  { icon: '🤖', title: 'Sommelier IA privé',          desc: 'Conseils personnalisés, photos de bouteilles, accords mets-vins illimités' },
+  { icon: '🍷', title: 'Dégustations IA illimitées',  desc: 'Guidées par Goutte IA — analysez autant de bouteilles que vous voulez' },
+  { icon: '🔍', title: 'Recherches & scans illimités', desc: '1 recherche et 1 scan IA offerts par jour sans abonnement' },
+  { icon: '📸', title: 'Fiches vins enrichies',       desc: 'Cépages, région, prix et accords générés pour chaque vin recherché' },
 ];
 
 export default function PremiumScreen() {
@@ -50,8 +41,9 @@ export default function PremiumScreen() {
   const [loading, setLoading] = useState(false);
   const [offering, setOffering] = useState<PurchasesOffering | null>(null);
   const [offeringLoading, setOfferingLoading] = useState(false);
+  const [footerHeight, setFooterHeight] = useState(0);
 
-  const useStoreKit = Platform.OS === 'ios' && isRevenueCatAvailable();
+  const useStoreKit = isRevenueCatAvailable();
 
   // Charger l'offre RevenueCat courante (produits App Store) sur iOS
   useEffect(() => {
@@ -62,11 +54,13 @@ export default function PremiumScreen() {
       .finally(() => setOfferingLoading(false));
   }, [useStoreKit]);
 
-  async function handleSubscribeIOS() {
+  async function handleStoreSubscribe() {
     if (!offering) {
       Alert.alert(
-        'Abonnement iOS en préparation',
-        "Les produits App Store ne sont pas encore configurés (App Store Connect + RevenueCat). L'achat intégré sera activé dès leur création.",
+        Platform.OS === 'ios' ? 'Abonnement iOS en préparation' : 'Abonnement Android en préparation',
+        Platform.OS === 'ios'
+          ? "Les produits App Store ne sont pas encore configurés (App Store Connect + RevenueCat). L'achat intégré sera activé dès leur création."
+          : "Les produits Google Play ne sont pas encore configurés (Play Console + RevenueCat). L'achat intégré sera activé dès leur création.",
       );
       return;
     }
@@ -81,7 +75,7 @@ export default function PremiumScreen() {
       if (active) {
         updateProfile({ isPremium: true });
         Alert.alert(
-          '🎉 Bienvenue dans Grapely Premium !',
+          '🎉 Bienvenue dans Rovinna Premium !',
           'Votre abonnement est actif. Profitez de toutes les fonctionnalités !',
           [{ text: 'Explorer', onPress: () => router.replace('/(tabs)') }]
         );
@@ -119,89 +113,35 @@ export default function PremiumScreen() {
     }
   }
 
-  async function handleSubscribe() {
-    if (Platform.OS === 'ios') {
-      await handleSubscribeIOS();
-      return;
-    }
-
-    if (!profile?.id) {
-      Alert.alert('Erreur', 'Utilisateur non connecté.');
-      return;
-    }
-
-    const priceId = selectedPlan === 'monthly' ? PRICE_MONTHLY : PRICE_YEARLY;
-
-    console.log('[Premium] plan:', selectedPlan, '| priceId:', priceId, '| userId:', profile.id);
-
-    if (!priceId) {
-      Alert.alert('Configuration manquante', 'Les identifiants Stripe ne sont pas chargés. Relance l\'app avec npx expo start --clear.');
-      return;
-    }
-
+  // Saisie d'un code promo Apple (offer codes ROVINNA100...)
+  async function handlePromoCodeIOS() {
     setLoading(true);
-
     try {
-
-      // Appel Edge Function
-      const resp = await fetch(`${SUPABASE_URL}/functions/v1/create-checkout`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${SUPABASE_ANON}`,
-        },
-        body: JSON.stringify({
-          priceId,
-          userId: profile.id,
-          email: profile.email,
-          successUrl: Linking.createURL('premium/success'),
-          cancelUrl: Linking.createURL('premium/cancel'),
-        }),
-      });
-
-      const data = await resp.json();
-      if (!data.url) throw new Error(data.error ?? 'URL de paiement manquante');
-
-      // Ouvrir Stripe Checkout dans le navigateur système
-      const result = await WebBrowser.openAuthSessionAsync(
-        data.url,
-        Linking.createURL('premium'),
-      );
-
-      if (result.type === 'success') {
-        if (result.url?.includes('success')) {
-          Alert.alert(
-            'Paiement en cours de validation',
-            'Votre abonnement sera active automatiquement apres confirmation du paiement.',
-            [{ text: 'Explorer', onPress: () => router.replace('/(tabs)') }]
-          );
-        }
-      } else if (result.type === 'cancel' || result.type === 'dismiss') {
-        // L'utilisateur a fermé — vérifier quand même en DB si le paiement a abouti
-        const { data } = await supabase
-          .from('profiles')
-          .select('is_premium')
-          .eq('id', profile.id)
-          .maybeSingle();
-
-        if (data?.is_premium) {
-          updateProfile({ isPremium: true });
-          Alert.alert('✓ Premium actif', 'Votre abonnement a bien été activé !',
-            [{ text: 'Super !', onPress: () => router.replace('/(tabs)') }]
-          );
-        }
+      const active = await presentCodeRedemption();
+      if (active) {
+        updateProfile({ isPremium: true });
+        Alert.alert('🎉 Code accepté !', 'Ton offre Premium est activée. Bienvenue !',
+          [{ text: 'Explorer', onPress: () => router.replace('/(tabs)') }]
+        );
       }
+      // Sinon : l'utilisateur a annulé ou le code est invalide (Apple l'a déjà dit)
     } catch (err: any) {
-      Alert.alert('Erreur', err.message ?? 'Impossible de lancer le paiement. Réessayez.');
+      Alert.alert('Erreur', err?.message ?? 'Impossible d\u2019utiliser ce code.');
     } finally {
       setLoading(false);
     }
   }
 
+  async function handleSubscribe() {
+    // iOS + Android : achats intégrés via RevenueCat (StoreKit / Play Billing).
+    // Pas de Stripe : interdit pour le contenu numérique (Apple 3.1.1, Google).
+    await handleStoreSubscribe();
+  }
+
   // Si déjà premium
   if (profile?.isPremium) {
     return (
-      <View style={[styles.container, { paddingTop: insets.top + 16 }]}>
+      <View style={[styles.container, { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 24 }]}>
         <Pressable style={styles.closeBtn} onPress={() => router.back()}>
           <Text style={styles.closeBtnText}>✕</Text>
         </Pressable>
@@ -209,7 +149,7 @@ export default function PremiumScreen() {
           <Mascot size={90} mood="excited" />
           <Text style={styles.alreadyTitle}>Vous êtes Premium ! 👑</Text>
           <Text style={styles.alreadySub}>
-            Accès illimité à toutes les fonctionnalités Grapely.
+            Accès illimité à toutes les fonctionnalités Rovinna.
           </Text>
           <Pressable style={styles.backBtn} onPress={() => router.back()}>
             <Text style={styles.backBtnText}>← Retour</Text>
@@ -222,7 +162,14 @@ export default function PremiumScreen() {
   return (
     <View style={styles.container}>
       <ScrollView
-        contentContainerStyle={[styles.scroll, { paddingTop: insets.top + 16 }]}
+        contentContainerStyle={[
+          styles.scroll,
+          {
+            paddingTop: insets.top + 16,
+            // Le contenu peut défiler librement jusqu'au-dessus du footer fixe.
+            paddingBottom: footerHeight + 24,
+          },
+        ]}
         showsVerticalScrollIndicator={false}
       >
         {/* Close */}
@@ -233,7 +180,7 @@ export default function PremiumScreen() {
         {/* Hero */}
         <View style={styles.hero}>
           <Mascot size={80} mood="excited" />
-          <Text style={styles.heroTitle}>Grapely Premium</Text>
+          <Text style={styles.heroTitle}>Rovinna Premium</Text>
           <Text style={styles.heroSub}>
             Devenez un expert du vin. À votre rythme, avec votre sommelier IA personnel.
           </Text>
@@ -247,11 +194,11 @@ export default function PremiumScreen() {
             onPress={() => setSelectedPlan('monthly')}
           >
             <Text style={styles.planName}>Mensuel</Text>
-            <Text style={styles.planPrice}>
-              {useStoreKit && offering && findPackage(offering, 'monthly')
-                ? findPackage(offering, 'monthly')!.product.priceString
-                : '4,99€'}
-            </Text>
+              <Text style={styles.planPrice}>
+                {useStoreKit && offering && findPackage(offering, 'monthly')
+                  ? findPackage(offering, 'monthly')!.product.priceString
+                  : '7,99€'}
+              </Text>
             <Text style={styles.planPeriod}>par mois</Text>
           </Pressable>
 
@@ -264,16 +211,16 @@ export default function PremiumScreen() {
               <Text style={styles.bestValueText}>MEILLEURE OFFRE</Text>
             </View>
             <Text style={[styles.planName, { color: '#fff' }]}>Annuel</Text>
-            <Text style={[styles.planPrice, { color: '#fff' }]}>
-              {useStoreKit && offering && findPackage(offering, 'yearly')
-                ? findPackage(offering, 'yearly')!.product.priceString
-                : '34,99€'}
-            </Text>
-            <Text style={[styles.planPeriod, { color: 'rgba(255,255,255,0.7)' }]}>par an</Text>
-            <View style={styles.savingsBadge}>
-              <Text style={styles.savingsText}>Économisez 42%</Text>
-            </View>
-            <Text style={styles.planMonthly}>soit 2,91€/mois</Text>
+              <Text style={[styles.planPrice, { color: '#fff' }]}>
+                {useStoreKit && offering && findPackage(offering, 'yearly')
+                  ? findPackage(offering, 'yearly')!.product.priceString
+                  : '59,99€'}
+              </Text>
+              <Text style={[styles.planPeriod, { color: 'rgba(255,255,255,0.7)' }]}>par an</Text>
+              <View style={styles.savingsBadge}>
+                <Text style={styles.savingsText}>Économisez 37%</Text>
+              </View>
+              <Text style={styles.planMonthly}>soit 5,00€/mois</Text>
           </Pressable>
         </View>
 
@@ -296,22 +243,31 @@ export default function PremiumScreen() {
           <Text style={styles.guaranteeText}>
             {Platform.OS === 'ios'
               ? "🔒 Paiement sécurisé par l'App Store · Géré dans Réglages Apple · Sans engagement"
-              : '🔒 Paiement sécurisé par Stripe · Annulation à tout moment · Sans engagement'}
+              : '🔒 Paiement sécurisé par Google Play · Annulation à tout moment · Sans engagement'}
           </Text>
         </View>
 
         {/* Restaurer les achats — exigé par Apple (Guideline 3.1.1) */}
-        {Platform.OS === 'ios' && useStoreKit && (
+        {useStoreKit && (
           <Pressable style={styles.restoreBtn} onPress={handleRestoreIOS} disabled={loading}>
             <Text style={styles.restoreBtnText}>Restaurer les achats</Text>
           </Pressable>
         )}
 
-        <View style={{ height: 120 }} />
+        {/* Code promo Apple */}
+        {Platform.OS === 'ios' && useStoreKit && (
+          <Pressable style={styles.promoBtn} onPress={handlePromoCodeIOS} disabled={loading}>
+            <Text style={styles.promoBtnText}>J'ai un code promo</Text>
+          </Pressable>
+        )}
+
       </ScrollView>
 
       {/* CTA fixe en bas */}
-      <View style={[styles.footer, { paddingBottom: insets.bottom + 16 }]}>
+      <View
+        style={[styles.footer, { paddingBottom: insets.bottom + 16 }]}
+        onLayout={(e) => setFooterHeight(e.nativeEvent.layout.height)}
+      >
         <Pressable
           style={[styles.subscribeBtn, loading && { opacity: 0.7 }]}
           onPress={handleSubscribe}
@@ -323,20 +279,34 @@ export default function PremiumScreen() {
             <>
               <Text style={styles.subscribeBtnText}>
                 {selectedPlan === 'yearly'
-                  ? `Commencer — ${useStoreKit && offering && findPackage(offering, 'yearly') ? findPackage(offering, 'yearly')!.product.priceString : '34,99€'}/an`
-                  : `Commencer — ${useStoreKit && offering && findPackage(offering, 'monthly') ? findPackage(offering, 'monthly')!.product.priceString : '4,99€'}/mois`}
-              </Text>
-              <Text style={styles.subscribeBtnSub}>
-                {selectedPlan === 'yearly'
-                  ? 'Économisez 42% par rapport au mensuel'
-                  : 'Annulation à tout moment'}
+                  ? `Commencer — ${useStoreKit && offering && findPackage(offering, 'yearly') ? findPackage(offering, 'yearly')!.product.priceString : '59,99€'}/an`
+                  : `Commencer — ${useStoreKit && offering && findPackage(offering, 'monthly') ? findPackage(offering, 'monthly')!.product.priceString : '7,99€'}/mois`}
+                </Text>
+                <Text style={styles.subscribeBtnSub}>
+                  {selectedPlan === 'yearly'
+                    ? 'Économisez 37% par rapport au mensuel'
+                    : 'Annulation à tout moment'}
               </Text>
             </>
           )}
         </Pressable>
 
         <Text style={styles.footerNote}>
-          En vous abonnant vous acceptez nos CGV.
+          En vous abonnant vous acceptez nos{' '}
+          <Text
+            style={styles.footerLink}
+            onPress={() => router.push({ pathname: '/legal', params: { type: 'terms' } } as any)}
+          >
+            CGV
+          </Text>
+          {' '}et notre{' '}
+          <Text
+            style={styles.footerLink}
+            onPress={() => router.push({ pathname: '/legal', params: { type: 'privacy' } } as any)}
+          >
+            politique de confidentialité
+          </Text>
+          .
         </Text>
       </View>
     </View>
@@ -419,6 +389,13 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.bodySemi, fontSize: 13, color: '#8B0030',
     textDecorationLine: 'underline',
   },
+  promoBtn: {
+    alignItems: 'center', paddingVertical: 10, marginBottom: 8,
+  },
+  promoBtnText: {
+    fontFamily: Fonts.bodySemi, fontSize: 13, color: '#8B0030',
+    textDecorationLine: 'underline',
+  },
 
   // Footer
   footer: {
@@ -433,6 +410,10 @@ const styles = StyleSheet.create({
   subscribeBtnText: { fontFamily: Fonts.bodyBold, fontSize: 17, color: '#fff' },
   subscribeBtnSub: { fontFamily: Fonts.body, fontSize: 12, color: 'rgba(255,255,255,0.7)' },
   footerNote: { fontFamily: Fonts.body, fontSize: 11, color: '#9E8A8F', textAlign: 'center', marginTop: 8 },
+  footerLink: {
+    fontFamily: Fonts.bodySemi, fontSize: 11, color: '#8B0030',
+    textDecorationLine: 'underline',
+  },
 
   // Already premium
   alreadyPremium: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 28 },

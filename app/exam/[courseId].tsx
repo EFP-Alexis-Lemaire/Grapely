@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Animated, Pressable,
+  ActivityIndicator, Alert, Animated, Pressable,
   ScrollView, Share, StyleSheet, Text, View,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -9,8 +9,6 @@ import { supabase } from '@/lib/supabase';
 import { useUserStore } from '@/store/useUserStore';
 import { LESSONS } from '@/data/lessons';
 import { getCourse } from '@/data/courses';
-import { isLessonFree } from '@/data/lessons';
-import PremiumLock from '@/components/PremiumLock';
 import type { Activity, Course } from '@/data/courseTypes';
 import { Fonts } from '@/constants/fonts';
 import QCMActivityView from '@/components/lesson/activities/QCMActivity';
@@ -93,12 +91,12 @@ function BadgeSvg({ color, emoji, title, stars, size = 200 }: {
         fontSize={size * 0.1}
       >{'⭐'.repeat(stars)}{'☆'.repeat(5 - stars)}</SvgText>
 
-      {/* "GRAPELY" watermark */}
+      {/* "ROVINNA" watermark */}
       <SvgText
         x={cx} y={cy + size * 0.38}
         textAnchor="middle" fontSize={size * 0.055}
         fill={color} opacity={0.5} fontWeight="600"
-      >GRAPELY</SvgText>
+      >ROVINNA</SvgText>
     </Svg>
   );
 }
@@ -185,11 +183,22 @@ export default function ExamScreen() {
       };
       const updatedBadges = { ...existingBadges, [courseId!]: newBadge };
 
-      await supabase.from('profiles')
-        .update({ exam_badges: updatedBadges })
-        .eq('id', profile.id);
-
+      // Optimiste d'abord : l'UI reflète le résultat immédiatement,
+      // même si la sauvegarde réseau échoue ensuite
       updateProfile({ examBadges: updatedBadges });
+
+      try {
+        await supabase.from('profiles')
+          .update({ exam_badges: updatedBadges })
+          .eq('id', profile.id);
+      } catch (dbErr) {
+        console.error('exam_badges save error:', dbErr);
+        Alert.alert(
+          'Sauvegarde impossible',
+          'Ton résultat est affiché mais n\u2019a pas pu être enregistré en ligne. Vérifie ta connexion puis repasse l\u2019examen.'
+        );
+        return;
+      }
 
       // Partager l'achievement dans le feed (réussi + nouveau record uniquement)
       if (passed && stars > currentBest && lesson) {
@@ -219,8 +228,8 @@ export default function ExamScreen() {
     const stars = scoreToStars(score, results.length);
     try {
       await Share.share({
-        message: `Je viens d'obtenir ${'⭐'.repeat(stars)} à l'examen "${lesson?.title}" sur Grapely ! 🍷\nScore : ${score}/${results.length}\n\nDécouvre le vin avec Grapely 🍇`,
-        title: `Badge Grapely — ${lesson?.title}`,
+        message: `Je viens d'obtenir ${'⭐'.repeat(stars)} à l'examen "${lesson?.title}" sur Rovinna ! 🍷\nScore : ${score}/${results.length}\n\nDécouvre le vin avec Rovinna 🍇`,
+        title: `Badge Rovinna — ${lesson?.title}`,
       });
     } catch (_) {}
   }
@@ -236,10 +245,7 @@ export default function ExamScreen() {
     );
   }
 
-  // Verrou Premium : les gratuits ne passent que les examens gratuits
-  if (!profile?.isPremium && !isLessonFree(courseId)) {
-    return <PremiumLock title="Examen Premium" />;
-  }
+  // Les examens sont ouverts à tous, quel que soit le statut Premium.
 
   const score = results.filter(r => r.correct).length;
   const total = results.length;

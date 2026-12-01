@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -13,13 +14,15 @@ import {
   View,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useRouter, useLocalSearchParams } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '@/lib/supabase';
 import { getChatText } from '@/lib/aiService';
 import { useUserStore } from '@/store/useUserStore';
 import Mascot from '@/components/Mascot';
 import MarkdownText from '@/components/MarkdownText';
 import { Fonts } from '@/constants/fonts';
+import { TAB_BAR_BOTTOM_RESERVE } from '@/constants/tabBarStyle';
 import {
   BottleIcon, CameraIcon, CartIcon, ChatIcon, CrownIcon, GlassIcon, GraduationIcon,
   ImageIcon, PenIcon, SealIcon,
@@ -115,12 +118,23 @@ function welcomeMessage(username?: string): Message {
 
 export default function ChatScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ prefill?: string; wineName?: string; wineColor?: string; wineRegion?: string }>();
+  const insets = useSafeAreaInsets();
+  const prefillConsumed = useRef<string | null>(null);
+  const winePickConsumed = useRef<string | null>(null);
   const profile = useUserStore(s => s.profile);
   const isPremium = profile?.isPremium ?? false;
 
+  const [paywallFooterHeight, setPaywallFooterHeight] = useState(0);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
   const [showSuggestions, setShowSuggestions] = useState(true);
   const [showHistory, setShowHistory] = useState(false);
   const [conversations, setConversations] = useState<SommelierConversation[]>([]);
@@ -133,6 +147,35 @@ export default function ChatScreen() {
   // Charger la cave au focus pour que le sommelier y ait accès
   useFocusEffect(
     useCallback(() => {
+      // Pré-remplissage depuis une fiche vin (scan / recherche)
+      if (
+        typeof params.prefill === 'string' &&
+        params.prefill.trim() &&
+        prefillConsumed.current !== params.prefill
+      ) {
+        prefillConsumed.current = params.prefill;
+        setInput(params.prefill);
+        setTimeout(() => inputRef.current?.focus(), 300);
+      }
+      // Ouverture depuis la cave : présélectionne la bouteille comme dans le picker.
+      if (
+        typeof params.wineName === 'string' &&
+        params.wineName.trim() &&
+        winePickConsumed.current !== params.wineName
+      ) {
+        winePickConsumed.current = params.wineName;
+        const wine: CaveWine = {
+          wine_name: params.wineName.trim(),
+          wine_color: typeof params.wineColor === 'string' && params.wineColor ? params.wineColor : null,
+          wine_region: typeof params.wineRegion === 'string' && params.wineRegion ? params.wineRegion : null,
+          stars: null,
+          quantity: 1,
+        };
+        setSelectedWine(wine);
+        setShowCavePicker(false);
+        setInput('Que me conseilles-tu avec ce vin ?');
+        setTimeout(() => inputRef.current?.focus(), 300);
+      }
       if (!profile?.id) return;
       supabase
         .from('tasting_bottles')
@@ -149,7 +192,7 @@ export default function ChatScreen() {
             quantity: r.quantity ?? 1,
           })));
         });
-    }, [profile?.id])
+    }, [profile?.id, params.prefill, params.wineName, params.wineColor, params.wineRegion])
   );
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const scrollRef = useRef<ScrollView>(null);
@@ -220,6 +263,8 @@ export default function ChatScreen() {
     const wine = selectedWine;
     const question = input.trim();
     if (!question && !photo && !wine) return;
+    // Fermer le clavier à l'envoi (iOS ne le fait pas automatiquement)
+    inputRef.current?.blur();
     setPendingPhoto(null);
     setSelectedWine(null);
     if (photo) {
@@ -275,7 +320,7 @@ export default function ChatScreen() {
       const apiMessages: any[] = [
         {
           role: 'system',
-          content: `Tu es un sommelier expert et passionné — le sommelier IA privé de l'application Grapely, propulsé par OpenAI.
+          content: `Tu es un sommelier expert et passionné — le sommelier IA privé de l'application Rovinna, propulsé par OpenAI.
 Tu t'adresses à ${profile?.username ? `@${profile.username}` : 'un amateur de vin'} (niveau : ${profile?.wineLevel ?? 'débutant'}).${caveContext}
 
 Personnalité :
@@ -427,38 +472,58 @@ Mise en forme (lue dans une app mobile, typographie soignée) :
 
   if (!isPremium) {
     return (
-      <View style={styles.paywallContainer}>
-        <Mascot size={88} mood="happy" />
-        <Text style={styles.paywallTitle}>Sommelier IA Privé</Text>
-        <Text style={styles.paywallAi}>Propulsé par {AI_PROVIDER} · {AI_MODEL}</Text>
-        <Text style={styles.paywallDesc}>
-          Votre sommelier personnel disponible 24h/24.{'\n'}
-          Photos de bouteilles, accords mets-vins, conseils sur mesure.
-        </Text>
+      <View style={styles.paywallScreen}>
+        <ScrollView
+          style={styles.paywallScroll}
+          contentContainerStyle={[
+            styles.paywallContent,
+            { paddingBottom: paywallFooterHeight + 16 },
+          ]}
+          showsVerticalScrollIndicator={false}
+        >
+          <Mascot size={88} mood="happy" />
+          <Text style={styles.paywallTitle}>Sommelier IA Privé</Text>
+          <Text style={styles.paywallAi}>Propulsé par {AI_PROVIDER} · {AI_MODEL}</Text>
+          <Text style={styles.paywallDesc}>
+            Votre sommelier personnel disponible 24h/24.{'\n'}
+            Photos de bouteilles, accords mets-vins, conseils sur mesure.
+          </Text>
 
-        <View style={styles.featuresList}>
-          {[
-            { icon: <CameraIcon size={20} />, text: 'Analyse de bouteilles en photo' },
-            { icon: <GlassIcon size={20} />, text: 'Accords mets-vins personnalisés' },
-            { icon: <CartIcon size={20} />, text: 'Conseils d\u2019achat avec budget' },
-            { icon: <GraduationIcon size={20} />, text: 'Explications adaptées à ton niveau' },
-            { icon: <ChatIcon size={20} />, text: `Jusqu'à ${MAX_SOMMELIER_CONVERSATIONS} conversations sauvegardées` },
-          ].map((f, i) => (
-            <View key={i} style={styles.featureRow}>
-              <View style={styles.featureIcon}>{f.icon}</View>
-              <Text style={styles.featureText}>{f.text}</Text>
-            </View>
-          ))}
+          <View style={styles.featuresList}>
+            {[
+              { icon: <CameraIcon size={20} />, text: 'Analyse de bouteilles en photo' },
+              { icon: <GlassIcon size={20} />, text: 'Accords mets-vins personnalisés' },
+              { icon: <CartIcon size={20} />, text: 'Conseils d\u2019achat avec budget' },
+              { icon: <GraduationIcon size={20} />, text: 'Explications adaptées à ton niveau' },
+              { icon: <ChatIcon size={20} />, text: `Jusqu'à ${MAX_SOMMELIER_CONVERSATIONS} conversations sauvegardées` },
+            ].map((f, i) => (
+              <View key={i} style={styles.featureRow}>
+                <View style={styles.featureIcon}>{f.icon}</View>
+                <Text style={styles.featureText}>{f.text}</Text>
+              </View>
+            ))}
+          </View>
+        </ScrollView>
+
+        {/* Pied fixe : toujours au-dessus de la barre d'onglets flottante. */}
+        <View
+          style={[
+            styles.paywallFooter,
+            { paddingBottom: TAB_BAR_BOTTOM_RESERVE + insets.bottom },
+          ]}
+          onLayout={(e) => setPaywallFooterHeight(e.nativeEvent.layout.height)}
+        >
+          <Pressable
+            style={[styles.premiumBtn, { flexDirection: 'row', gap: 8, justifyContent: 'center' }]}
+            onPress={() => router.push('/premium' as any)}
+          >
+            <CrownIcon size={18} color="#C0A060" />
+            <Text style={styles.premiumBtnText}>Passer à Premium</Text>
+          </Pressable>
+          <Text style={styles.paywallNote}>
+            Inclus dans Rovinna Premium · Sommelier IA · Dégustations illimitées
+          </Text>
         </View>
-
-        <Pressable style={[styles.premiumBtn, { flexDirection: 'row', gap: 8, justifyContent: 'center' }]} onPress={() => router.push('/premium' as any)}>
-          <CrownIcon size={18} color="#C0A060" />
-          <Text style={styles.premiumBtnText}>Passer à Premium</Text>
-        </Pressable>
-
-        <Text style={styles.paywallNote}>
-          Inclus dans Grapely Premium · Toutes les leçons · Dégustations illimitées
-        </Text>
       </View>
     );
   }
@@ -470,7 +535,9 @@ Mise en forme (lue dans une app mobile, typographie soignée) :
   return (
     <KeyboardAvoidingView
       style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      // Android : pas de KAV (conflit boucle avec tabBarHideOnKeyboard) —
+      // le mode resize du manifest + la tab masquée suffisent
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       keyboardVerticalOffset={Platform.OS === 'ios' ? 88 : 0}
     >
       <View style={styles.header}>
@@ -566,7 +633,7 @@ Mise en forme (lue dans une app mobile, typographie soignée) :
         <View style={{ height: 8 }} />
       </ScrollView>
 
-      <View style={styles.inputArea}>
+      <View style={[styles.inputArea, { paddingBottom: keyboardVisible ? 12 : 100 }]}>
         {/* Pièces jointes : photo et/ou vin de la cave */}
         {pendingPhoto && (
           <View style={styles.attachRow}>
@@ -592,22 +659,8 @@ Mise en forme (lue dans une app mobile, typographie soignée) :
             </Pressable>
           </View>
         )}
-        <View style={styles.photoRow}>
-          <Pressable style={styles.photoBtn} onPress={handleCamera} hitSlop={6}>
-            <View style={styles.photoIcon}><CameraIcon color="#8B0030" size={22} /></View>
-            <Text style={styles.photoBtnLabel}>Photo</Text>
-          </Pressable>
-          <Pressable style={styles.photoBtn} onPress={handlePickPhoto} hitSlop={6}>
-            <View style={styles.photoIcon}><ImageIcon color="#8B0030" size={22} /></View>
-            <Text style={styles.photoBtnLabel}>Galerie</Text>
-          </Pressable>
-          <Pressable style={styles.photoBtn} onPress={() => setShowCavePicker(true)} hitSlop={6}>
-            <View style={[styles.photoIcon, selectedWine && styles.photoIconActive]}>
-              <BottleIcon color={selectedWine ? '#fff' : '#8B0030'} size={22} />
-            </View>
-            <Text style={styles.photoBtnLabel}>Ma cave</Text>
-          </Pressable>
-          <View style={styles.photoDivider} />
+        {/* Ligne d'envoi : texte pleine largeur + envoi */}
+        <View style={styles.inputRow}>
           <TextInput
             ref={inputRef}
             style={styles.textInput}
@@ -628,6 +681,21 @@ Mise en forme (lue dans une app mobile, typographie soignée) :
             disabled={(!input.trim() && !selectedWine && !pendingPhoto) || loading}
           >
             <Text style={styles.sendBtnText}>→</Text>
+          </Pressable>
+        </View>
+        {/* Pièces jointes : Photo / Galerie / Ma cave */}
+        <View style={styles.attachBar}>
+          <Pressable style={styles.attachBtn} onPress={handleCamera} hitSlop={6}>
+            <CameraIcon color="#8B0030" size={18} />
+            <Text style={styles.attachBtnLabel}>Photo</Text>
+          </Pressable>
+          <Pressable style={styles.attachBtn} onPress={handlePickPhoto} hitSlop={6}>
+            <ImageIcon color="#8B0030" size={18} />
+            <Text style={styles.attachBtnLabel}>Galerie</Text>
+          </Pressable>
+          <Pressable style={styles.attachBtn} onPress={() => setShowCavePicker(true)} hitSlop={6}>
+            <BottleIcon color={selectedWine ? '#fff' : '#8B0030'} size={18} />
+            <Text style={styles.attachBtnLabel}>Ma cave</Text>
           </Pressable>
         </View>
       </View>
@@ -750,9 +818,16 @@ const C = {
 };
 
 const styles = StyleSheet.create({
-  paywallContainer: {
-    flex: 1, backgroundColor: C.bg, alignItems: 'center',
-    justifyContent: 'center', paddingHorizontal: 28, paddingTop: 52, gap: 16,
+  paywallScreen: { flex: 1, backgroundColor: C.bg },
+  paywallScroll: { flex: 1, backgroundColor: C.bg },
+  paywallContent: {
+    flexGrow: 1, alignItems: 'center', justifyContent: 'center',
+    paddingHorizontal: 28, paddingTop: 52, gap: 16,
+  },
+  paywallFooter: {
+    position: 'absolute', left: 0, right: 0, bottom: 0,
+    backgroundColor: C.bg, paddingHorizontal: 28, paddingTop: 12,
+    alignItems: 'center', gap: 10, borderTopWidth: 1, borderTopColor: C.border,
   },
   paywallTitle: { fontFamily: Fonts.display, fontSize: 28, color: C.text, textAlign: 'center' },
   paywallAi: { fontFamily: Fonts.bodySemi, fontSize: 13, color: C.wine, textAlign: 'center', marginTop: -8 },
@@ -830,9 +905,19 @@ const styles = StyleSheet.create({
   inputArea: {
     backgroundColor: C.white, borderTopWidth: 1,
     borderTopColor: C.border, paddingHorizontal: 12,
-    paddingVertical: 10, paddingBottom: 28,
+    paddingVertical: 10, paddingBottom: 12, gap: 8,
   },
-  photoRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
+  inputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
+  attachBar: {
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    borderTopWidth: 1, borderTopColor: '#F0E4E8', paddingTop: 8,
+  },
+  attachBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    paddingHorizontal: 10, paddingVertical: 7, borderRadius: 10,
+    backgroundColor: '#FBF7F4',
+  },
+  attachBtnLabel: { fontFamily: Fonts.bodySemi, fontSize: 12, color: C.wine },
   photoBtn: { alignItems: 'center', justifyContent: 'center', gap: 4, paddingVertical: 4, minWidth: 48 },
   photoIcon: { height: 24, alignItems: 'center', justifyContent: 'center' },
   photoIconActive: { backgroundColor: '#8B0030', borderRadius: 12, paddingHorizontal: 6 },
@@ -847,8 +932,9 @@ const styles = StyleSheet.create({
   photoBtnLabel: { fontFamily: Fonts.body, fontSize: 10, color: C.muted },
   photoDivider: { width: 1, height: 36, backgroundColor: C.border },
   textInput: {
-    flex: 1, fontFamily: Fonts.body, fontSize: 14, color: C.text,
-    maxHeight: 80, paddingVertical: 8, lineHeight: 20,
+    flex: 1, fontFamily: Fonts.body, fontSize: 15, color: C.text,
+    minHeight: 48, maxHeight: 120, paddingVertical: 10, paddingHorizontal: 12,
+    lineHeight: 22, backgroundColor: '#FBF7F4', borderRadius: 14,
   },
   sendBtn: {
     width: 38, height: 38, borderRadius: 19,

@@ -1,5 +1,5 @@
 -- ============================================================
--- Grapely — Migration 008 : cave enrichie
+-- Rovinna — Migration 008 : cave enrichie
 -- À exécuter dans : Supabase Dashboard → SQL Editor
 -- ============================================================
 

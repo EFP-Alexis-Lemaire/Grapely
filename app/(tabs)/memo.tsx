@@ -7,7 +7,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter, useNavigation } from 'expo-router';
 import { supabase } from '@/lib/supabase';
 import { useUserStore } from '@/store/useUserStore';
 import { useMemoStore, type MemoStats } from '@/store/useMemoStore';
@@ -19,15 +19,29 @@ import {
 } from '@/components/UiIcons';
 import type { MemoCardWithActivity } from '@/store/useMemoStore';
 import { Fonts } from '@/constants/fonts';
+import { FLOATING_TAB_BAR_STYLE } from '@/constants/tabBarStyle';
 import { triggerDropReward } from '@/lib/dropsService';
 
 type Screen = 'home' | 'session' | 'recap';
 
 export default function MemoScreen() {
+  const router = useRouter();
+  const navigation = useNavigation();
   const profile = useUserStore((s) => s.profile);
   const updateProfile = useUserStore((s) => s.updateProfile);
   const { cards, sessionCards, loading, setCards, setLoading, startSession, startSessionWith, updateCard } = useMemoStore();
   const [screen, setScreen] = useState<Screen>('home');
+
+  // Masquer la barre d'onglets pendant une session (les boutons sont en bas).
+  // Attention : réafficher avec seulement { display: 'flex' } écraserait le style
+  // flottant défini dans le layout. On restaure donc le style complet.
+  useEffect(() => {
+    navigation.setOptions({
+      tabBarStyle: screen === 'session'
+        ? { display: 'none' }
+        : FLOATING_TAB_BAR_STYLE,
+    });
+  }, [screen, navigation]);
   const [sessionResults, setSessionResults] = useState<SessionResult[]>([]);
   const [sessionSize, setSessionSize] = useState(10);
   const [weekly, setWeekly] = useState<{ date: string; total: number; correct: number }[]>([]);
@@ -247,15 +261,26 @@ export default function MemoScreen() {
         <Text style={styles.emptySub}>
           Termine une leçon pour voir tes questions ici.
         </Text>
+        <Pressable style={styles.backBtn} onPress={() => router.back()}>
+          <Text style={styles.backBtnText}>← Retour</Text>
+        </Pressable>
       </View>
     );
   }
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-      {/* Header */}
-      <Text style={styles.pageTitle}>Fiches mémo</Text>
-      <Text style={styles.pageSub}>Répétition intelligente · {activeCards.length} cartes actives</Text>
+      {/* Header — même style que le reste de l'app */}
+      <View style={styles.topBar}>
+        <Pressable style={styles.headerBackBtn} onPress={() => router.back()} hitSlop={8}>
+          <Text style={styles.headerBackText}>‹</Text>
+        </Pressable>
+        <View style={styles.topBarCenter}>
+          <Text style={styles.greeting}>Fiches mémo</Text>
+          <Text style={styles.username} numberOfLines={1}>Répétition intelligente · {activeCards.length} cartes actives</Text>
+        </View>
+        <View style={{ width: 36 }} />
+      </View>
 
       {/* Barre de stats */}
       <View style={styles.statsGrid}>
@@ -533,8 +558,20 @@ const styles = StyleSheet.create({
   backBtn: { backgroundColor: COLORS.wine, borderRadius: 14, paddingVertical: 12, paddingHorizontal: 24, marginTop: 8 },
   backBtnText: { fontFamily: Fonts.bodyBold, fontSize: 14, color: '#fff' },
 
-  pageTitle: { fontFamily: Fonts.display, fontSize: 32, color: COLORS.text, paddingHorizontal: 20, paddingTop: 60, marginBottom: 2 },
-  pageSub: { fontFamily: Fonts.body, fontSize: 13, color: COLORS.muted, paddingHorizontal: 20, marginBottom: 20 },
+  pageTitle: { fontFamily: Fonts.display, fontSize: 32, color: COLORS.text, marginBottom: 2 },
+  pageSub: { fontFamily: Fonts.body, fontSize: 13, color: COLORS.muted, marginBottom: 20 },
+  topBar: {
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    paddingHorizontal: 20, paddingTop: 60, paddingBottom: 12,
+  },
+  headerBackBtn: {
+    width: 36, height: 36, borderRadius: 18, backgroundColor: '#E8D5DB',
+    alignItems: 'center', justifyContent: 'center',
+  },
+  headerBackText: { fontFamily: Fonts.bodyBold, fontSize: 18, color: '#8B0030' },
+  topBarCenter: { flex: 1 },
+  greeting: { fontFamily: Fonts.display, fontSize: 22, color: COLORS.text },
+  username: { fontFamily: Fonts.body, fontSize: 12, color: COLORS.muted, marginTop: 2 },
 
   // Stats grid 2×2
   statsGrid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 20, gap: 10, marginBottom: 16 },
